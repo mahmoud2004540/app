@@ -25,6 +25,9 @@ jobs:
           from hlbot import copier
           from hlbot.exchange import Market, make_reader
           m = Market(); r = make_reader(m)
+          if os.environ.get('HL_ACCOUNT_ADDRESS'):
+              role = m.info.post('/info', {'type': 'userRole', 'user': os.environ['HL_ACCOUNT_ADDRESS'].strip()})
+              print('address role:', role.get('role'), '(agent = ده عنوان محفظة البوت مش حسابك)' if role.get('role') == 'agent' else '')
           print('address set:', bool(os.environ.get('HL_ACCOUNT_ADDRESS')), 'len', len(os.environ.get('HL_ACCOUNT_ADDRESS','').strip()))
           if r:
               print('perp account value:', r.account_value())
