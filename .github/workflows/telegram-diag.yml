@@ -1,4 +1,4 @@
-name: تشخيص تيليجرام
+name: تشخيص تيليجرام والبوت
 on:
   workflow_dispatch:
 jobs:
@@ -9,10 +9,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: أوامر + تشخيص
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: تشخيص تيليجرام
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python telegram_diag.py
+      - name: حالة بوت النسخ + دورة واحدة (من غير إرسال)
+        env:
+          HL_ACCOUNT_ADDRESS: ${{ secrets.HL_ACCOUNT_ADDRESS }}
         run: |
-          python telegram_commands.py || true
-          python telegram_diag.py
+          python hl_bot.py --status
+          timeout 120 python -c "from hlbot import copier; from hlbot.exchange import Market; st = copier.load_state(); print('\n'.join(copier.step(Market(), None, st)))"
