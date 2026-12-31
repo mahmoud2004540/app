@@ -1,0 +1,15 @@
+{
+ "flatten": false,
+ "killed": false,
+ "last_dry": [
+  "BTC:S",
+  "HYPE:L",
+  "SOL:S",
+  "XMR:L",
+  "XRP:L"
+ ],
+ "last_leader": {},
+ "last_pos": {},
+ "lev_set": [],
+ "orders": {}
+}
