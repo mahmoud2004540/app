@@ -20,5 +20,17 @@ jobs:
         env:
           HL_ACCOUNT_ADDRESS: ${{ secrets.HL_ACCOUNT_ADDRESS }}
         run: |
-          python hl_bot.py --status
+          python -c "
+          import os
+          from hlbot import copier
+          from hlbot.exchange import Market, make_reader
+          m = Market(); r = make_reader(m)
+          print('address set:', bool(os.environ.get('HL_ACCOUNT_ADDRESS')), 'len', len(os.environ.get('HL_ACCOUNT_ADDRESS','').strip()))
+          if r:
+              print('perp account value:', r.account_value())
+              sp = m.info.spot_user_state(r.address)
+              print('spot balances:', [(b['coin'], b['total']) for b in sp.get('balances', [])])
+              print('positions:', r.positions())
+          print(copier.status_text(m, r, copier.load_state()))
+          "
           timeout 120 python -c "from hlbot import copier; from hlbot.exchange import Market; st = copier.load_state(); print('\n'.join(copier.step(Market(), None, st)))"
