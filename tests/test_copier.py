@@ -144,3 +144,16 @@ def test_cancels_unknown_resting_orders(tmp_path):
     t.orders = {99: "BTC"}                           # أمر قديم من قبل إعادة التشغيل
     copier.step(m, t, _st(tmp_path), now=1000)
     assert t.orders == {}
+
+
+def test_empty_env_settings_use_defaults(monkeypatch):
+    """على GitHub المتغيّر اللي مش متحدّد بيوصل فاضي — لازم يرجع للقيمة الافتراضية مش يوقع."""
+    import importlib
+    monkeypatch.setenv("HL_COPY_SCALE", "")
+    monkeypatch.setenv("HL_LEADER", "")
+    cfg = importlib.reload(C)
+    assert cfg.COPY_SCALE == 1.0 and cfg.LEADER.startswith("0x7fda")
+    monkeypatch.setenv("HL_COPY_SCALE", "0.5")
+    assert importlib.reload(C).COPY_SCALE == 0.5
+    monkeypatch.delenv("HL_COPY_SCALE")
+    importlib.reload(C)

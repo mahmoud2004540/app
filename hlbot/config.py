@@ -8,11 +8,13 @@ import os
 
 
 def _f(name, default):
-    return float(os.environ.get(name, default))
+    # متغيّر فاضي (زي vars.X على GitHub لما مش متحدّد) = القيمة الافتراضية
+    v = os.environ.get(name, "").strip()
+    return float(v) if v else float(default)
 
 
 # القائد: BobbyBigSize — المتداول رقم 1 على Hyperliquid (+199M$ من أكتوبر 2024)
-LEADER = os.environ.get("HL_LEADER", "0x7fdafde5cfb5465924316eced2d3715494c517d1")
+LEADER = os.environ.get("HL_LEADER", "").strip() or "0x7fdafde5cfb5465924316eced2d3715494c517d1"
 # نسبة النسخ: 1.0 = نفس نسبة كل مركز من رأس المال بالظبط (اختيار المستخدم: 100%)
 COPY_SCALE = _f("HL_COPY_SCALE", 1.0)
 # أقل أمر بتقبله المنصة (قيمة الصفقة)
