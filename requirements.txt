@@ -1,9 +1,4 @@
-# متطلبات بوت الصفقات
-# Core CLI (crypto/stocks/forex via Yahoo Finance, no API key needed):
-yfinance>=0.2.40
-
-# واجهة تيليجرام (اختيارية) — احذفها إن كنت تستخدم CLI فقط:
-python-telegram-bot>=20.0
-
-# تحميل التوكن من ملف .env تلقائيًا:
+# بوت نسخ Hyperliquid + تيليجرام
+hyperliquid-python-sdk>=0.24
 python-dotenv>=1.0.0
+pytest>=8

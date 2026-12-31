@@ -1,6 +1,6 @@
 """اختبارات تنبيهات السعر — offline بأسعار وهمية."""
 
-from deals_bot import price_alerts as pa
+from hlbot import price_alerts as pa
 
 
 def _prices(table):

@@ -1,4 +1,4 @@
-name: مراقب مستمر للصفقات
+name: بوت نسخ Hyperliquid
 on:
   schedule:
     - cron: "7,22,37,52 * * * *"
@@ -9,7 +9,7 @@ concurrency:
 permissions:
   contents: write
 jobs:
-  watch:
+  copy:
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
@@ -19,29 +19,27 @@ jobs:
           python-version: "3.11"
           cache: pip
       - run: pip install -r requirements.txt
-      - name: حلقة فحص
+      - name: نسخ القائد كل دقيقة
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          MARKETS: "crypto"
-          TIMEFRAME: "1h"
-          ALERT_ONLY: "1"
-          ALERT_SCAN_REPORT: "1"
+          HL_ACCOUNT_ADDRESS: ${{ secrets.HL_ACCOUNT_ADDRESS }}
+          HL_API_PRIVATE_KEY: ${{ secrets.HL_API_PRIVATE_KEY }}
+          HL_COPY_SCALE: ${{ vars.HL_COPY_SCALE }}
         run: |
           git config user.name "trading-bot"
           git config user.email "bot@users.noreply.github.com"
           END=$(( $(date +%s) + 5*3600 + 1800 ))
-          iter=0
+          last_push=0
           while [ "$(date +%s)" -lt "$END" ]; do
-            iter=$((iter+1))
-            echo "دورة $iter"
-            python pattern_alerts.py || echo "fail"
-            if [ -n "$(git status --porcelain journal/)" ]; then
+            git pull -q --rebase --autostash origin "${GITHUB_REF_NAME}" || true   # أوامر وقف/اقفل الكل من تيليجرام
+            python hl_bot.py || echo "fail"
+            now=$(date +%s)
+            if [ -n "$(git status --porcelain journal/)" ] && [ $(( now - last_push )) -ge 600 ]; then
               git add journal/
-              git commit -m "chore(journal): watcher [skip ci]" || true
-              git pull --rebase origin "${GITHUB_REF_NAME}" || true
-              git push origin "HEAD:${GITHUB_REF_NAME}" || true
+              git commit -q -m "chore(journal): copy bot state [skip ci]" || true
+              git pull -q --rebase --autostash origin "${GITHUB_REF_NAME}" || true
+              git push -q origin "HEAD:${GITHUB_REF_NAME}" && last_push=$now || true
             fi
-            [ "$(( END - $(date +%s) ))" -lt 900 ] && break
-            sleep 900
+            sleep 60
           done
