@@ -9,17 +9,11 @@
   "XRP:L"
  ],
  "last_leader": {},
- "last_pos": {},
+ "last_pos": {
+  "BTC": -68.45
+ },
  "lev_set": [
   "BTC"
  ],
- "orders": {
-  "BTC": {
-   "is_buy": false,
-   "oid": 646512795972,
-   "since": 1798715392.7529416,
-   "sz": 0.00134,
-   "ts": 1798715392.7529416
-  }
- }
+ "orders": {}
 }
