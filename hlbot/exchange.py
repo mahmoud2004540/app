@@ -74,7 +74,7 @@ class LiveTrader:
 
     # --- حالة الحساب ---
     def account_value(self) -> float:
-        return float(self.m.info.user_state(self.address)["marginSummary"]["accountValue"])
+        return account_equity(self.m.info, self.address)
 
     def positions(self) -> Dict[str, dict]:
         """{coin: {szi (موجب لونج/سالب شورت), entryPx}}"""
@@ -87,7 +87,8 @@ class LiveTrader:
 
     # --- أوامر ---
     def set_leverage(self, coin: str, lev: int):
-        return self.ex.update_leverage(lev, coin, is_cross=False)
+        # Cross زي القائد: رصيدك كله بيسند المراكز (في Isolated بـ 20× صفقة الـ BTC كانت تتصفّى بحركة 5%)
+        return self.ex.update_leverage(lev, coin, is_cross=True)
 
     def limit(self, coin: str, is_buy: bool, sz: float, px: float, reduce_only: bool = False, post_only: bool = True):
         tif = "Alo" if post_only else "Ioc"
@@ -123,6 +124,19 @@ def order_error(resp) -> Optional[str]:
         return st.get("error")
     except (KeyError, IndexError, TypeError):
         return str(resp)
+
+
+def account_equity(info, address: str) -> float:
+    """رصيد الحساب. حساب Unified / Portfolio Margin: كل الضمان (والربح/الخسارة) في USDC الـ Spot،
+    ورصيد الـ Perps مش معبّر — ما نجمعهمش عشان ما نحسبش نفس الفلوس مرتين."""
+    try:
+        mode = info.post("/info", {"type": "userAbstraction", "user": address})
+    except Exception:  # noqa: BLE001
+        mode = None
+    if mode in ("unifiedAccount", "portfolioMargin"):
+        spot = info.spot_user_state(address)
+        return sum(float(b["total"]) for b in spot.get("balances", []) if b["coin"] in ("USDC",))
+    return float(info.user_state(address)["marginSummary"]["accountValue"])
 
 
 class AccountReader:

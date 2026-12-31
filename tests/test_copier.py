@@ -157,3 +157,24 @@ def test_empty_env_settings_use_defaults(monkeypatch):
     assert importlib.reload(C).COPY_SCALE == 0.5
     monkeypatch.delenv("HL_COPY_SCALE")
     importlib.reload(C)
+
+
+def test_account_equity_unified_uses_spot_usdc():
+    from hlbot.exchange import account_equity
+
+    class I:
+        def __init__(self, mode):
+            self.mode = mode
+
+        def post(self, path, body):
+            return self.mode
+
+        def spot_user_state(self, a):
+            return {"balances": [{"coin": "USDC", "total": "13.5"}, {"coin": "HYPE", "total": "2"}]}
+
+        def user_state(self, a):
+            return {"marginSummary": {"accountValue": "0.0"}}
+
+    assert account_equity(I("unifiedAccount"), "0x") == 13.5
+    assert account_equity(I("portfolioMargin"), "0x") == 13.5
+    assert account_equity(I("default"), "0x") == 0.0
