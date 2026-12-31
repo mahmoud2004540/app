@@ -1,0 +1,146 @@
+"""اختبارات بوت النسخ — بسوق ومنصة وهميين (من غير شبكة ولا فلوس)."""
+
+from hlbot import copier
+from hlbot import config as C
+
+
+class FakeInfo:
+    def __init__(self, leader_eq, leader_pos):
+        self.leader_eq, self.leader_pos = leader_eq, leader_pos
+
+    def user_state(self, addr):
+        return {"marginSummary": {"accountValue": str(self.leader_eq)},
+                "assetPositions": [{"position": {"coin": c, "szi": str(s)}} for c, s in self.leader_pos.items()]}
+
+
+class FakeMarket:
+    def __init__(self, leader_eq, leader_pos, mids):
+        self.info = FakeInfo(leader_eq, leader_pos)
+        self.mids = mids
+
+    def universe(self):
+        return {c: {"szDecimals": 4, "maxLeverage": 40, "dayNtlVlm": 1e9, "mid": m} for c, m in self.mids.items()}
+
+    def best_bid_ask(self, coin):
+        m = self.mids[coin]
+        return m * 0.9999, m * 1.0001
+
+
+class FakeTrader:
+    """أوامر Limit بتتنفّذ فورًا بالكامل (أبسط حالة)، وبنسجّل كل أمر."""
+
+    def __init__(self, equity, pos=None):
+        self.equity, self.pos, self.orders, self.log, self.lev = equity, dict(pos or {}), {}, [], {}
+        self.next = 1
+
+    def account_value(self):
+        return self.equity
+
+    def positions(self):
+        return {c: {"szi": s, "entryPx": 1.0} for c, s in self.pos.items() if s}
+
+    def open_orders(self):
+        return [{"oid": o, "coin": c} for o, c in self.orders.items()]
+
+    def set_leverage(self, coin, lev):
+        self.lev[coin] = lev
+
+    def limit(self, coin, is_buy, sz, px, reduce_only=False, post_only=True):
+        self.log.append((coin, "BUY" if is_buy else "SELL", sz, reduce_only, post_only))
+        self.pos[coin] = round(self.pos.get(coin, 0) + (sz if is_buy else -sz), 8)
+        oid = self.next; self.next += 1
+        return oid
+
+    def cancel(self, coin, oid):
+        self.orders.pop(oid, None)
+
+
+def _st(tmp_path):
+    return copier.load_state(str(tmp_path / "s.json"))
+
+
+def test_targets_scale_to_my_capital():
+    # القائد: 1,000,000$ وشورت 100 BTC (عند 50,000 = 5M$ = 500% من رأس ماله)
+    tg = copier.targets(1_000_000, {"BTC": -100, "DOGE": 1000}, 100, {"BTC": 50_000, "DOGE": 0.1})
+    assert abs(tg["BTC"] - (-0.01)) < 1e-12          # 0.01 BTC = 500$ = 500% من 100$
+    assert tg["DOGE"] == 0.0                          # 0.1 DOGE = 0.01$ < 10$ → يتجاهل
+
+
+def test_opens_same_side_with_maker_orders(tmp_path):
+    m = FakeMarket(1_000_000, {"BTC": -100, "ETH": 500}, {"BTC": 50_000, "ETH": 2_000})
+    t = FakeTrader(100)
+    st = _st(tmp_path)
+    copier.step(m, t, st, now=1000)
+    sides = {c: (s, sz, post) for c, s, sz, ro, post in t.log}
+    assert sides["BTC"][0] == "SELL" and abs(sides["BTC"][1] - 0.01) < 1e-9 and sides["BTC"][2] is True
+    assert sides["ETH"][0] == "BUY" and abs(sides["ETH"][1] - 0.05) < 1e-9   # 500 ETH = 100% من رأس ماله
+    assert t.lev["BTC"] == C.MAX_LEVERAGE
+
+
+def test_follows_reduce_and_close(tmp_path):
+    m = FakeMarket(1_000_000, {"BTC": -100}, {"BTC": 50_000})
+    t = FakeTrader(100)
+    st = _st(tmp_path)
+    copier.step(m, t, st, now=1000)
+    m.info.leader_pos = {"BTC": -50}                 # القائد قفّل نص الشورت
+    copier.step(m, t, st, now=2000)
+    assert abs(t.pos["BTC"] - (-0.005)) < 1e-9 and t.log[-1][3] is True   # reduce-only
+    m.info.leader_pos = {}                           # القائد قفّل الكل
+    copier.step(m, t, st, now=3000)
+    assert t.pos["BTC"] == 0
+    msgs = copier.step(m, t, st, now=4000)          # الرسالة بتطلع بعد ما نقرا المراكز من المنصة
+    assert any("اتقفل" in x for x in msgs)
+
+
+def test_flip_closes_first_then_opens(tmp_path):
+    m = FakeMarket(1_000_000, {"BTC": -100}, {"BTC": 50_000})
+    t = FakeTrader(100)
+    st = _st(tmp_path)
+    copier.step(m, t, st, now=1000)
+    m.info.leader_pos = {"BTC": 100}                 # القائد قلب لونج
+    copier.step(m, t, st, now=2000)
+    assert t.pos["BTC"] == 0                          # الدورة الأولى: قفل
+    copier.step(m, t, st, now=3000)
+    assert abs(t.pos["BTC"] - 0.01) < 1e-9            # الدورة التانية: لونج
+
+
+def test_killed_blocks_new_but_follows_exits(tmp_path):
+    m = FakeMarket(1_000_000, {"BTC": -100}, {"BTC": 50_000})
+    t = FakeTrader(100)
+    st = _st(tmp_path)
+    copier.step(m, t, st, now=1000)
+    st["killed"] = True
+    m.info.leader_pos = {"BTC": -200, "ETH": 500}    # زوّد وفتح جديد
+    copier.step(m, t, st, now=2000)
+    assert abs(t.pos["BTC"] - (-0.01)) < 1e-9 and "ETH" not in t.pos
+    m.info.leader_pos = {}
+    copier.step(m, t, st, now=3000)
+    assert t.pos["BTC"] == 0                          # الخروج بيتبع حتى وهو موقوف
+
+
+def test_flatten_closes_everything(tmp_path):
+    m = FakeMarket(1_000_000, {"BTC": -100, "ETH": 500}, {"BTC": 50_000, "ETH": 2_000})
+    t = FakeTrader(100)
+    st = _st(tmp_path)
+    copier.step(m, t, st, now=1000)
+    st["flatten"] = True
+    copier.step(m, t, st, now=2000)
+    assert t.pos["BTC"] == 0 and t.pos["ETH"] == 0
+
+
+def test_compounding_grows_with_equity(tmp_path):
+    m = FakeMarket(1_000_000, {"BTC": -100}, {"BTC": 50_000})
+    t = FakeTrader(100)
+    st = _st(tmp_path)
+    copier.step(m, t, st, now=1000)
+    t.equity = 200                                   # الحساب كسب واتضاعف
+    copier.step(m, t, st, now=2000)
+    assert abs(t.pos["BTC"] - (-0.02)) < 1e-9         # المركز اتضاعف بنفس النسبة
+
+
+def test_cancels_unknown_resting_orders(tmp_path):
+    m = FakeMarket(1_000_000, {}, {"BTC": 50_000})
+    t = FakeTrader(100)
+    t.orders = {99: "BTC"}                           # أمر قديم من قبل إعادة التشغيل
+    copier.step(m, t, _st(tmp_path), now=1000)
+    assert t.orders == {}

@@ -72,7 +72,7 @@ def persist(path: str = PATH) -> None:
         subprocess.run(["git", "commit", "-m", "chore(alerts): update price alerts [skip ci]"], check=False)
         branch = os.environ.get("GITHUB_REF_NAME") or "main"
         for _ in range(3):
-            subprocess.run(["git", "pull", "--rebase", "origin", branch], check=False)
+            subprocess.run(["git", "pull", "--rebase", "--autostash", "origin", branch], check=False)
             if subprocess.run(["git", "push", "origin", f"HEAD:{branch}"]).returncode == 0:
                 return
             time.sleep(2)
@@ -92,10 +92,21 @@ def normalize(sym: str) -> str:
     return s
 
 
+def _http_json(url: str, timeout: int = 20, retries: int = 2):
+    import urllib.request
+    for attempt in range(retries + 1):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.load(r)
+        except Exception:  # noqa: BLE001
+            if attempt == retries:
+                raise
+            time.sleep(1 + attempt)
+
+
 def prices(bases: List[str]) -> Dict[str, float]:
     """آخر سعر لكل عملة: OKX (طلب واحد للكل) ثم Gate.io للباقي."""
-    from .providers import _http_json
-
     want = {b.upper() for b in bases}
     out: Dict[str, float] = {}
     try:

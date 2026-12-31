@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 from __future__ import annotations
-import os, sys, time, re
+import os, sys, time
 import telegram_commands as tc
 WINDOW = int(os.environ.get("LIVE_WINDOW_SEC", str(5 * 3600 + 1800)))
 
@@ -9,17 +9,9 @@ def main() -> int:
     chat_id = str(os.environ.get("TELEGRAM_CHAT_ID") or "")
     if not token or not chat_id:
         return 2
-    try:
-        tc.send_text(
-            token,
-            chat_id,
-            "ورقي شغال بمخاطرة عالية (ورق فقط). اضغط زر ورقي للتفاصيل. التداول الحقيقي مقفول.",
-        )
-    except Exception as exc:
-        print("announce", exc)
     off = tc._offset()
     end = time.time() + WINDOW
-    from deals_bot import price_alerts
+    from hlbot import price_alerts
     last_check = 0.0
     while time.time() < end:
         # تنبيهات السعر: فحص كل دقيقة (طلب أسعار واحد لكل العملات)
@@ -48,14 +40,6 @@ def main() -> int:
             text = msg.get("text") or ""
             if chat != chat_id:
                 continue
-            cmd = tc._norm(text)
-            cleaned = tc._clean_query(text)
-            is_coin = bool(cleaned and re.fullmatch(r"[A-Z0-9][A-Z0-9\- ]{1,20}", cleaned) and not cmd.startswith("/"))
-            if cmd in ("/scan", "/fast", "/pump", "/moon", "/paper", "/patterns") or is_coin:
-                try:
-                    tc.send_text(token, chat_id, "⏳ بحلل... لحظة.")
-                except Exception:
-                    pass
             reply = tc._handle(text)
             if not reply:
                 continue
