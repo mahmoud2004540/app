@@ -1,4 +1,5 @@
 """اختبارات بوت النسخ — بسوق ومنصة وهميين (من غير شبكة ولا فلوس)."""
+import json
 
 import pytest
 
@@ -204,3 +205,27 @@ def test_leaders_env_parsing(monkeypatch):
     monkeypatch.delenv("HL_LEADERS")
     cfg = importlib.reload(C)
     assert len(cfg.LEADERS) == 2 and abs(sum(w for _, w in cfg.LEADERS) - 1) < 1e-12
+
+
+def test_journal_records_leader_moves_with_market_context(tmp_path):
+    from hlbot import journal
+
+    class M:
+        def candles_1h(self, coin, hours):
+            return [(i * 3600, 100 + i * 0.1, 101 + i * 0.1, 99 + i * 0.1, 100 + i * 0.1, 1000) for i in range(200)]
+
+    uni = {"BTC": {"mid": 120.0, "funding": 0.0000125, "oi": 1000, "dayNtlVlm": 5e6},
+           "ETH": {"mid": 2000.0}}
+    st, p = {}, str(tmp_path / "j.jsonl")
+    book = lambda pos, det=None: [("0xl", 1.0, 1_000_000, pos, det or {})]
+    assert journal.record(M(), book({"BTC": -100}), uni, st, 1000, p) == 0          # أول لقطة
+    assert journal.record(M(), book({"BTC": -100.5}), uni, st, 1060, p) == 0        # تعديل صغير = ضوضاء
+    n = journal.record(M(), book({"BTC": -150, "ETH": 1}, {"BTC": {"entryPx": 110, "upnl": -500}}), uni, st, 1120, p)
+    assert n == 2
+    rows = [json.loads(x) for x in open(p)]
+    btc = next(r for r in rows if r["coin"] == "BTC")
+    assert btc["action"] == "add" and btc["side"] == "short" and btc["in_profit"] is False
+    assert btc["rsi1h"] == 100.0 and btc["rsi4h"] == 100.0 and btc["ch24h"] is not None and btc["funding_8h_pct"] == 0.01
+    assert journal.record(M(), book({"ETH": 1}), uni, st, 1180, p) == 1              # قفل BTC
+    assert json.loads(open(p).readlines()[-1])["action"] == "close"
+    assert "حركة" in journal.report(p)

@@ -44,7 +44,9 @@ class Market:
             if u.get("isDelisted"):
                 continue
             out[u["name"]] = {"szDecimals": u["szDecimals"], "maxLeverage": u.get("maxLeverage", 1),
-                              "dayNtlVlm": float(c.get("dayNtlVlm") or 0), "mid": float(c.get("midPx") or c.get("markPx") or 0)}
+                              "dayNtlVlm": float(c.get("dayNtlVlm") or 0), "mid": float(c.get("midPx") or c.get("markPx") or 0),
+                              "funding": float(c.get("funding") or 0), "oi": float(c.get("openInterest") or 0),
+                              "prevDayPx": float(c.get("prevDayPx") or 0)}
         return out
 
     def candles_1h(self, coin: str, hours: int = 200) -> List[tuple]:

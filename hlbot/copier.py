@@ -17,6 +17,7 @@ import time
 from typing import Dict, List, Optional
 
 from . import config as C
+from . import journal as trade_journal
 from .exchange import round_px, round_sz
 
 
@@ -44,8 +45,10 @@ def leader_books(market) -> List[tuple]:
     for addr, w in C.LEADERS:
         s = market.info.user_state(addr)
         eq = float(s["marginSummary"]["accountValue"])
-        books.append((addr, w, eq, {p["position"]["coin"]: float(p["position"]["szi"]) for p in s["assetPositions"]
-                                    if float(p["position"]["szi"]) != 0}))
+        live = [p["position"] for p in s["assetPositions"] if float(p["position"]["szi"]) != 0]
+        books.append((addr, w, eq, {p["coin"]: float(p["szi"]) for p in live},
+                      {p["coin"]: {"entryPx": float(p.get("entryPx") or 0), "upnl": float(p.get("unrealizedPnl") or 0),
+                                   "lev": (p.get("leverage") or {}).get("value")} for p in live}))
     return books
 
 
@@ -53,7 +56,7 @@ def targets(books: List[tuple], my_eq: float, mids: Dict[str, float]) -> Dict[st
     """الكمية المستهدفة لكل عملة (موجب لونج / سالب شورت): مجموع مراكز القادة، كل واحد بنسبة
     (نصيبه من رصيدك ÷ رصيده). بعد الجمع: أقل من 10$ = صفر."""
     raw: Dict[str, float] = {}
-    for _addr, w, leq, pos in books:
+    for _addr, w, leq, pos, *_ in books:
         if leq <= 0:
             continue
         ratio = my_eq * w / leq * C.COPY_SCALE
@@ -81,6 +84,10 @@ def step(market, trader, st: dict, now: Optional[float] = None, dry_capital: flo
     uni = market.universe()
     mids = {c: u["mid"] for c, u in uni.items()}
     books = leader_books(market)
+    try:  # سجلّ صفقات القادة + حالة السوق وقتها (لبناء استراتيجية مننا بعدين)
+        trade_journal.record(market, books, uni, st, now)
+    except Exception as exc:  # noqa: BLE001 - السجل ما يوقّفش النسخ
+        print("journal", exc)
 
     if trader is None:
         tg = targets(books, dry_capital, mids)
@@ -177,7 +184,7 @@ def status_text(market, trader, st, dry_capital: float = 100.0) -> str:
     mids = {c: u["mid"] for c, u in uni.items()}
     books = leader_books(market)
     lines = [f"📊 بوت النسخ — بيمشي ورا {len(books)} متداولين (نسبة {C.COPY_SCALE:.0%})"]
-    for addr, w, leq, lpos in books:
+    for addr, w, leq, lpos, *_ in books:
         lev = sum(abs(sz) * mids.get(c, 0) for c, sz in lpos.items()) / leq if leq else 0
         name = NAMES.get(addr, addr[:8] + "…")
         lines.append(f"• {name}: {w:.0%} من رأس مالك | رصيده {leq / 1e6:,.1f}M$ | {len(lpos)} مركز | رافعة {lev:.1f}×")
