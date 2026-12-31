@@ -15,6 +15,22 @@ def _f(name, default):
 
 # القائد: BobbyBigSize — المتداول رقم 1 على Hyperliquid (+199M$ من أكتوبر 2024)
 LEADER = os.environ.get("HL_LEADER", "").strip() or "0x7fdafde5cfb5465924316eced2d3715494c517d1"
+# القادة اللي بننسخهم ونصيب كل واحد من رأس مالك: "عنوان:نسبة,عنوان:نسبة"
+# التاني (0xaf0f…) اختيار من تحليل الترتيب: +26M$ من مايو 2024، 74% من شهوره كسبانة، أكبر نزول 9% من أرباحه.
+def _leaders(raw):
+    out = []
+    for part in raw.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        addr, _, w = part.partition(":")
+        out.append((addr.strip().lower(), float(w) if w.strip() else 1.0))
+    tot = sum(w for _, w in out) or 1.0
+    return [(a, w / tot) for a, w in out]
+
+
+LEADERS = _leaders(os.environ.get("HL_LEADERS", "").strip()
+                   or f"{LEADER}:0.5,0xaf0fdd39e5d92499b0ed9f68693da99c0ec1e92e:0.5")
 # نسبة النسخ: 1.0 = نفس نسبة كل مركز من رأس المال بالظبط (اختيار المستخدم: 100%)
 COPY_SCALE = _f("HL_COPY_SCALE", 1.0)
 # أقل أمر بتقبله المنصة (قيمة الصفقة)

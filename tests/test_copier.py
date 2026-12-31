@@ -1,7 +1,14 @@
 """اختبارات بوت النسخ — بسوق ومنصة وهميين (من غير شبكة ولا فلوس)."""
 
+import pytest
+
 from hlbot import copier
 from hlbot import config as C
+
+
+@pytest.fixture(autouse=True)
+def one_leader(monkeypatch):
+    monkeypatch.setattr(C, "LEADERS", [("0xlead", 1.0)])
 
 
 class FakeInfo:
@@ -61,7 +68,7 @@ def _st(tmp_path):
 
 def test_targets_scale_to_my_capital():
     # القائد: 1,000,000$ وشورت 100 BTC (عند 50,000 = 5M$ = 500% من رأس ماله)
-    tg = copier.targets(1_000_000, {"BTC": -100, "DOGE": 1000}, 100, {"BTC": 50_000, "DOGE": 0.1})
+    tg = copier.targets([("0xlead", 1.0, 1_000_000, {"BTC": -100, "DOGE": 1000})], 100, {"BTC": 50_000, "DOGE": 0.1})
     assert abs(tg["BTC"] - (-0.01)) < 1e-12          # 0.01 BTC = 500$ = 500% من 100$
     assert tg["DOGE"] == 0.0                          # 0.1 DOGE = 0.01$ < 10$ → يتجاهل
 
@@ -178,3 +185,22 @@ def test_account_equity_unified_uses_spot_usdc():
     assert account_equity(I("unifiedAccount"), "0x") == 13.5
     assert account_equity(I("portfolioMargin"), "0x") == 13.5
     assert account_equity(I("default"), "0x") == 0.0
+
+
+def test_two_leaders_split_capital_and_net():
+    books = [("a", 0.5, 1_000_000, {"BTC": -100, "HYPE": 1000}),   # شورت BTC 500%، لونج HYPE (40$ → 4%)
+             ("b", 0.5, 2_000_000, {"HYPE": 30_000, "ETH": 10})]   # لونج HYPE 60%، ETH صغير
+    tg = copier.targets(books, 100, {"BTC": 50_000, "HYPE": 40, "ETH": 2_000})
+    assert abs(tg["BTC"] - (-0.005)) < 1e-12              # نص رأس المال × 500% = 250$
+    assert abs(tg["HYPE"] - (0.05 + 0.75)) < 1e-9         # 2$ + 30$ = 32$ → بيتجمعوا قبل حد الـ 10$
+    assert tg["ETH"] == 0.0                               # 0.5$ أقل من 10$
+
+
+def test_leaders_env_parsing(monkeypatch):
+    import importlib
+    monkeypatch.setenv("HL_LEADERS", "0xAAA:3, 0xbbb:1")
+    cfg = importlib.reload(C)
+    assert cfg.LEADERS == [("0xaaa", 0.75), ("0xbbb", 0.25)]
+    monkeypatch.delenv("HL_LEADERS")
+    cfg = importlib.reload(C)
+    assert len(cfg.LEADERS) == 2 and abs(sum(w for _, w in cfg.LEADERS) - 1) < 1e-12

@@ -38,25 +38,36 @@ def save_state(st: dict, path: str = C.STATE_PATH) -> None:
         json.dump(st, f, ensure_ascii=False, indent=1, sort_keys=True)
 
 
-def leader_book(market) -> tuple:
-    """(رصيد القائد على سوق العقود الرئيسي، {coin: szi})."""
-    s = market.info.user_state(C.LEADER)
-    eq = float(s["marginSummary"]["accountValue"])
-    return eq, {p["position"]["coin"]: float(p["position"]["szi"]) for p in s["assetPositions"]
-                if float(p["position"]["szi"]) != 0}
+def leader_books(market) -> List[tuple]:
+    """[(عنوان، نصيبه من رأس مالك، رصيده، {coin: szi})] لكل قائد."""
+    books = []
+    for addr, w in C.LEADERS:
+        s = market.info.user_state(addr)
+        eq = float(s["marginSummary"]["accountValue"])
+        books.append((addr, w, eq, {p["position"]["coin"]: float(p["position"]["szi"]) for p in s["assetPositions"]
+                                    if float(p["position"]["szi"]) != 0}))
+    return books
 
 
-def targets(leader_eq: float, leader_pos: Dict[str, float], my_eq: float, mids: Dict[str, float]) -> Dict[str, float]:
-    """الكمية المستهدفة لكل عملة (موجب لونج / سالب شورت) بنسبة رأس المال؛ أقل من 10$ = صفر."""
-    if leader_eq <= 0:
-        return {}
-    ratio = my_eq / leader_eq * C.COPY_SCALE
+def targets(books: List[tuple], my_eq: float, mids: Dict[str, float]) -> Dict[str, float]:
+    """الكمية المستهدفة لكل عملة (موجب لونج / سالب شورت): مجموع مراكز القادة، كل واحد بنسبة
+    (نصيبه من رصيدك ÷ رصيده). بعد الجمع: أقل من 10$ = صفر."""
+    raw: Dict[str, float] = {}
+    for _addr, w, leq, pos in books:
+        if leq <= 0:
+            continue
+        ratio = my_eq * w / leq * C.COPY_SCALE
+        for coin, szi in pos.items():
+            raw[coin] = raw.get(coin, 0.0) + szi * ratio
     out = {}
-    for coin, szi in leader_pos.items():
-        t = szi * ratio
+    for coin, t in raw.items():
         px = mids.get(coin) or 0
         out[coin] = t if px and abs(t) * px >= C.MIN_ORDER_USD else 0.0
     return out
+
+
+NAMES = {"0x7fdafde5cfb5465924316eced2d3715494c517d1": "BobbyBigSize",
+         "0xaf0fdd39e5d92499b0ed9f68693da99c0ec1e92e": "0xaf0f (رقم 2)"}
 
 
 def _fmt_usd(x: float) -> str:
@@ -69,10 +80,10 @@ def step(market, trader, st: dict, now: Optional[float] = None, dry_capital: flo
     msgs: List[str] = []
     uni = market.universe()
     mids = {c: u["mid"] for c, u in uni.items()}
-    leader_eq, lpos = leader_book(market)
+    books = leader_books(market)
 
     if trader is None:
-        tg = targets(leader_eq, lpos, dry_capital, mids)
+        tg = targets(books, dry_capital, mids)
         snap = {c: round(t * mids[c]) for c, t in tg.items() if t}
         shape = sorted(f"{c}:{'L' if v > 0 else 'S'}" for c, v in snap.items())   # بنبلّغ بس لو مركز اتفتح/اتقفل/انقلب
         if shape != st.get("last_dry"):
@@ -92,7 +103,7 @@ def step(market, trader, st: dict, now: Optional[float] = None, dry_capital: flo
         if oid not in known:
             trader.cancel(o["coin"], oid)
             resting.pop(oid)
-    tg = {} if st["flatten"] else targets(leader_eq, lpos, my_eq, mids)
+    tg = {} if st["flatten"] else targets(books, my_eq, mids)
 
     for coin in sorted(set(tg) | set(mine) | set(st["orders"])):
         try:
@@ -110,7 +121,7 @@ def step(market, trader, st: dict, now: Optional[float] = None, dry_capital: flo
             else:
                 verb = "فتح" if a == 0 else ("زوّد" if abs(b) > abs(a) else "قلّل")
                 msgs.append(f"{'🟢' if b > 0 else '🔴'} {coin}: {verb} — {'لونج' if b > 0 else 'شورت'} {_fmt_usd(abs(b))} "
-                            f"(القائد {lpos.get(coin, 0) * mids.get(coin, 0) / leader_eq:+.0%} من رأس ماله)")
+                            f"({abs(b) / max(my_eq, 1e-9):.0%} من رصيدك، ورا القادة)")
     st["last_pos"] = now_pos
     return msgs
 
@@ -164,10 +175,12 @@ def _sync_coin(market, trader, st, coin, target, cur, u, resting, now) -> List[s
 def status_text(market, trader, st, dry_capital: float = 100.0) -> str:
     uni = market.universe()
     mids = {c: u["mid"] for c, u in uni.items()}
-    leader_eq, lpos = leader_book(market)
-    lev = sum(abs(s) * mids.get(c, 0) for c, s in lpos.items()) / leader_eq if leader_eq else 0
-    lines = [f"📊 بوت النسخ — بيمشي ورا BobbyBigSize (نسبة {C.COPY_SCALE:.0%})",
-             f"القائد: رصيد {leader_eq / 1e6:,.1f}M$ | {len(lpos)} مركز | رافعة فعلية {lev:.1f}×"]
+    books = leader_books(market)
+    lines = [f"📊 بوت النسخ — بيمشي ورا {len(books)} متداولين (نسبة {C.COPY_SCALE:.0%})"]
+    for addr, w, leq, lpos in books:
+        lev = sum(abs(sz) * mids.get(c, 0) for c, sz in lpos.items()) / leq if leq else 0
+        name = NAMES.get(addr, addr[:8] + "…")
+        lines.append(f"• {name}: {w:.0%} من رأس مالك | رصيده {leq / 1e6:,.1f}M$ | {len(lpos)} مركز | رافعة {lev:.1f}×")
     if trader is None:
         lines.append("⚠️ لسه مفيش مفتاح API — البوت بيقرا بس ومش بيفتح صفقات.")
         eq, mine = dry_capital, {}
@@ -175,7 +188,7 @@ def status_text(market, trader, st, dry_capital: float = 100.0) -> str:
         eq = trader.account_value()
         mine = {c: p["szi"] for c, p in trader.positions().items()}
         lines.append(f"رصيدك: {eq:,.2f}$")
-    tg = targets(leader_eq, lpos, eq, mids)
+    tg = targets(books, eq, mids)
     for coin in sorted(set(tg) | set(mine), key=lambda c: -abs(tg.get(c, 0) * mids.get(c, 0))):
         t, m = tg.get(coin, 0) * mids.get(coin, 0), mine.get(coin, 0) * mids.get(coin, 0)
         if not t and not m:

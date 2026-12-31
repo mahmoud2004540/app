@@ -26,6 +26,7 @@ jobs:
           HL_ACCOUNT_ADDRESS: ${{ secrets.HL_ACCOUNT_ADDRESS }}
           HL_API_PRIVATE_KEY: ${{ secrets.HL_API_PRIVATE_KEY }}
           HL_COPY_SCALE: ${{ vars.HL_COPY_SCALE }}
+          HL_LEADERS: ${{ vars.HL_LEADERS }}
         run: |
           git config user.name "trading-bot"
           git config user.email "bot@users.noreply.github.com"
