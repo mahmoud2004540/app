@@ -10,6 +10,16 @@
  ],
  "last_leader": {},
  "last_pos": {},
- "lev_set": [],
- "orders": {}
+ "lev_set": [
+  "BTC"
+ ],
+ "orders": {
+  "BTC": {
+   "is_buy": false,
+   "oid": 646512795972,
+   "since": 1798715392.7529416,
+   "sz": 0.00134,
+   "ts": 1798715392.7529416
+  }
+ }
 }
