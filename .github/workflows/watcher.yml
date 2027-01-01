@@ -8,6 +8,7 @@ concurrency:
   cancel-in-progress: true
 permissions:
   contents: write
+  actions: write   # عشان يشغّل نفسه تاني قبل ما يخلص
 jobs:
   copy:
     runs-on: ubuntu-latest
@@ -44,3 +45,15 @@ jobs:
             fi
             sleep 60
           done
+      # مواعيد GitHub التلقائية بتتأخر ساعات، فالدورة بتشغّل اللي بعدها بنفسها عشان البوت ما يقفش
+      - name: تشغيل الدورة الجاية
+        if: success() || failure()   # مش لما تتلغي (وإلا دورتين يلغوا بعض للأبد)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git add journal/ && git commit -q -m "chore(journal): copy bot state [skip ci]" || true
+          git pull -q --rebase --autostash origin "${GITHUB_REF_NAME}" || true
+          git push -q origin "HEAD:${GITHUB_REF_NAME}" || true
+          curl -sS -X POST -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/watcher.yml/dispatches" \
+            -d "{\"ref\":\"${GITHUB_REF_NAME}\"}" && echo "next run dispatched"
