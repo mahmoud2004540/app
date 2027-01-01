@@ -8,6 +8,7 @@ concurrency:
   cancel-in-progress: true
 permissions:
   contents: write
+  actions: write   # عشان يشغّل نفسه تاني قبل ما يخلص
 jobs:
   live:
     runs-on: ubuntu-latest
@@ -25,3 +26,12 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           HL_ACCOUNT_ADDRESS: ${{ secrets.HL_ACCOUNT_ADDRESS }}
         run: python telegram_live.py
+      # مواعيد GitHub التلقائية بتتأخر ساعات، فالدورة بتشغّل اللي بعدها بنفسها (مش لما تتلغي)
+      - name: تشغيل الدورة الجاية
+        if: success() || failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -sS -X POST -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/telegram-live.yml/dispatches" \
+            -d "{\"ref\":\"${GITHUB_REF_NAME}\"}" && echo "next run dispatched"
