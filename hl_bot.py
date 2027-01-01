@@ -36,6 +36,11 @@ def main(argv=None) -> int:
         return 0
     msgs = copier.step(market, trader, st)
     copier.save_state(st)
+    try:
+        from hlbot import journal
+        journal.write_markdown()              # journal/TRADING_LOG.md — سجل طريقة تداول القادة
+    except Exception as exc:  # noqa: BLE001
+        print("log", exc)
     for m in msgs:
         print(m)
     token, chat = os.environ.get("TELEGRAM_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")

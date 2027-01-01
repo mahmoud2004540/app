@@ -13,7 +13,7 @@ KEYBOARD = json.dumps({
     "keyboard": [
         ["📊 حالة البوت", "🔔 تنبيهاتي"],
         ["⛔ وقف البوت", "▶️ شغّل البوت"],
-        ["🧯 اقفل الكل"],
+        ["📒 سجل التداول", "🧯 اقفل الكل"],
     ],
     "resize_keyboard": True,
     "persistent": True,
@@ -23,6 +23,7 @@ HELP = (
     "📊 حالة البوت = رصيدك ومراكزك ومراكز القائد.\n"
     "⛔ وقف البوت = ما يفتحش ولا يزوّد (لكن يقفّل ورا القائد). ▶️ شغّل البوت = يرجع ينسخ.\n"
     "🧯 اقفل الكل = يقفّل كل مراكزك ويوقف البوت.\n"
+    "📒 سجل التداول = المحترفين بيدخلوا ويخرجوا امتى (بيتسجّل لوحده).\n"
     "🔔 تنبيه سعر: «تنبيه BTC 100000» • «راقب BTC 500» (كل ما يتحرك 500$) • «تنبيهاتي» • «الغي الكل»."
 )
 CONFIRM_FLATTEN = "تأكيد اقفل الكل"
@@ -65,6 +66,37 @@ def _status():
     return copier.status_text(market, make_reader(market), st)
 
 
+LOG_URL = "https://github.com/mahmoud2004540/app/blob/main/journal/TRADING_LOG.md"
+
+
+def _log_summary():
+    """ملخص سجل طريقة تداول القادة + رابط السجل الكامل."""
+    import subprocess
+    from hlbot import journal
+    if os.environ.get("GITHUB_ACTIONS") == "true":   # هات آخر سجل رفعه البوت
+        subprocess.run(["git", "pull", "-q", "--rebase", "--autostash", "origin", os.environ.get("GITHUB_REF_NAME") or "main"],
+                       check=False)
+    try:
+        rows = [json.loads(x) for x in open(journal.PATH, encoding="utf-8") if x.strip()]
+    except OSError:
+        rows = []
+    if not rows:
+        return "📒 لسه مفيش حركات متسجّلة."
+    lines = [f"📒 سجل طريقة تداول المحترفين — {len(rows)} حركة ({rows[0]['time']} → {rows[-1]['time']} UTC)"]
+    for addr, name in journal.LEADER_NAMES.items():
+        g_all = [r for r in rows if r["leader"] == addr]
+        if not g_all:
+            continue
+        lines.append(f"\n👤 {name}:")
+        for action in ("open", "add", "reduce", "close"):
+            for side in ("long", "short"):
+                g = [r for r in g_all if r["action"] == action and r["side"] == side]
+                if len(g) >= 5:
+                    lines.append("• " + journal._rule(action, side, g).replace("**", ""))
+    lines.append(f"\nالسجل الكامل (جداول + آخر 40 حركة):\n{LOG_URL}")
+    return "\n".join(lines)
+
+
 def _set_control(**kw):
     from hlbot import control
     ctl = control.load()
@@ -79,7 +111,8 @@ def _norm(text):
         "📊 حالة البوت": "/status", "حالة البوت": "/status", "الحالة": "/status", "حالة": "/status", "status": "/status",
         "⛔ وقف البوت": "/stop", "وقف البوت": "/stop", "stop": "/stop",
         "▶️ شغّل البوت": "/resume", "شغّل البوت": "/resume", "شغل البوت": "/resume", "resume": "/resume",
-        "🧯 اقفل الكل": "/flatten", "اقفل الكل": "/flatten", "flatten": "/flatten",
+        "🧯 اقفل الكل": "/flatten",
+        "📒 سجل التداول": "/log", "سجل التداول": "/log", "السجل": "/log", "سجل": "/log", "اقفل الكل": "/flatten", "flatten": "/flatten",
         "start": "/start", "help": "/help",
     }
     if t in aliases:
@@ -103,6 +136,8 @@ def _handle(text):
         return HELP + "\n\n" + _status()
     if cmd == "/status":
         return _status()
+    if cmd == "/log":
+        return _log_summary()
     if cmd == "/stop":
         _set_control(killed=True)
         return "⛔ وقفت البوت: مش هيفتح ولا يزوّد صفقات، لكن هيفضل يقفّل ورا القائد. مراكزك المفتوحة زي ما هي."

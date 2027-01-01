@@ -9,6 +9,7 @@ import os
 import statistics
 import sys
 import time
+from collections import Counter
 from typing import Dict, List
 
 PATH = os.path.join("journal", "leader_trades.jsonl")
@@ -67,8 +68,9 @@ def classify(prev: float, cur: float) -> str:
     return "add" if abs(cur) > abs(prev) else "reduce"
 
 
-def record(market, books, uni: Dict[str, dict], st: dict, now: float, path: str = PATH) -> int:
+def record(market, books, uni: Dict[str, dict], st: dict, now: float, path: str = None) -> int:
     """يقارن مراكز القادة بآخر مرة ويسجّل الحركات المهمة. أول مرة لكل قائد = لقطة بس من غير تسجيل."""
+    path = path or PATH                    # وقت التشغيل مش وقت التعريف (عشان الاختبارات تقدر تغيّره)
     last = st.setdefault("last_leader", {})
     rows, cache = [], {}
     for addr, _w, leq, pos, *rest in books:
@@ -132,3 +134,114 @@ def report(path: str = PATH) -> str:
 
 if __name__ == "__main__":
     print(report(sys.argv[1] if len(sys.argv) > 1 else PATH))
+
+
+# ───────────────────────── سجل مقروء (Markdown) ─────────────────────────
+
+MD_PATH = os.path.join("journal", "TRADING_LOG.md")
+LEADER_NAMES = {"0x7fdafde5cfb5465924316eced2d3715494c517d1": "BobbyBigSize",
+                "0xaf0fdd39e5d92499b0ed9f68693da99c0ec1e92e": "المتداول التاني (0xaf0f…)"}
+ACTION_AR = {"open": "فتح", "add": "زوّد", "reduce": "قلّل", "close": "قفل", "flip": "قلب"}
+SIDE_AR = {"long": "لونج", "short": "شورت"}
+
+
+def _med(g, k):
+    v = [r[k] for r in g if r.get(k) is not None]
+    return statistics.median(v) if v else None
+
+
+def _fmt(x, suffix="", signed=False):
+    if x is None:
+        return "—"
+    return (f"{x:+.1f}" if signed else f"{x:.0f}") + suffix
+
+
+def _rule(action, side, g) -> str:
+    """جملة بسيطة بتوصف امتى بيعمل الحركة دي (من الوسيط)."""
+    ch24, ch7, r4, pos7 = _med(g, "ch24h"), _med(g, "ch7d"), _med(g, "rsi4h"), _med(g, "range_pos_7d")
+    prof = [r["in_profit"] for r in g if r.get("in_profit") is not None]
+    parts = [f"**{ACTION_AR[action]} {SIDE_AR[side]}** ({len(g)} مرة): غالبًا لما العملة"]
+    if ch24 is not None and ch7 is not None:
+        parts.append(f"{'طالعة' if ch24 >= 0 else 'نازلة'} {abs(ch24):.1f}% في اليوم و"
+                     f"{'طالعة' if ch7 >= 0 else 'نازلة'} {abs(ch7):.1f}% في الأسبوع،")
+    if r4 is not None:
+        tag = " (تشبّع شراء)" if r4 >= 70 else " (تشبّع بيع)" if r4 <= 30 else ""
+        parts.append(f"وRSI على الـ 4 ساعات حوالي {r4:.0f}{tag}،")
+    if pos7 is not None:
+        where = "قريب من أعلى سعر في الأسبوع" if pos7 >= 75 else "قريب من أقل سعر في الأسبوع" if pos7 <= 25 else "في نص مدى الأسبوع"
+        parts.append(f"والسعر {where} ({pos7:.0f}%).")
+    if prof and action in ("add", "reduce", "close", "flip"):
+        p = sum(prof) / len(prof)
+        if action == "add":
+            parts.append(f"كان **{'خسران' if p < 0.5 else 'كسبان'}** في {max(p, 1 - p):.0%} من المرات"
+                         + (" ← يعني بيعزّز عكس الحركة (بيزوّد وهو خسران)." if p < 0.5 else " ← يعني بيزوّد على الكسبان."))
+        else:
+            parts.append(f"كان كسبان في {p:.0%} من المرات" + (" ← بياخد أرباح." if p >= 0.6 else " ← بيقفل خسارة كتير."))
+    return " ".join(parts)
+
+
+def markdown(rows: List[dict]) -> str:
+    rows = sorted(rows, key=lambda r: r["ts"])
+    if not rows:
+        return "# 📒 سجل طريقة تداول المحترفين\n\nلسه مفيش حركات متسجّلة.\n"
+    L = ["# 📒 سجل طريقة تداول المحترفين",
+         "",
+         f"الفترة: **{rows[0]['time']} → {rows[-1]['time']}** (بتوقيت UTC) — **{len(rows)} حركة**. "
+         "الملف ده بيتحدّث لوحده كل شوية من البوت.",
+         "",
+         "> الحركات الصغيرة (أقل من 10% من حجم المركز أو أقل من 1000$) مش بتتسجّل — ده ضوضاء البوت الآلي.",
+         "> كل الأرقام «وسيط» (القيمة اللي في النص) — مش متوسط، عشان ما تتأثرش بحالة شاذة.",
+         ""]
+    for addr in sorted({r["leader"] for r in rows}, key=lambda a: -sum(r["leader"] == a for r in rows)):
+        g_all = [r for r in rows if r["leader"] == addr]
+        top = ", ".join(f"{c} ({n})" for c, n in Counter(r["coin"] for r in g_all).most_common(6))
+        L += [f"## {LEADER_NAMES.get(addr, addr[:10] + '…')}", "",
+              f"{len(g_all)} حركة. أكتر عملات بيتداولها: {top}.", "", "### امتى بيعمل إيه", ""]
+        for action in ("open", "add", "reduce", "close", "flip"):
+            for side in ("long", "short"):
+                g = [r for r in g_all if r["action"] == action and r["side"] == side]
+                if len(g) >= 3:
+                    L.append("- " + _rule(action, side, g))
+        L += ["", "| الحركة | العدد | تغيّر 24س | تغيّر 7 أيام | RSI ساعة | RSI 4س | مكانه في مدى الأسبوع | حجم التداول مقابل المعتاد | كان كسبان |",
+              "|---|---|---|---|---|---|---|---|---|"]
+        for action in ("open", "add", "reduce", "close", "flip"):
+            for side in ("long", "short"):
+                g = [r for r in g_all if r["action"] == action and r["side"] == side]
+                if not g:
+                    continue
+                prof = [r["in_profit"] for r in g if r.get("in_profit") is not None]
+                vr = _med(g, "vol24h_vs_avg")
+                L.append(f"| {ACTION_AR[action]} {SIDE_AR[side]} | {len(g)} | {_fmt(_med(g, 'ch24h'), '%', True)} | "
+                         f"{_fmt(_med(g, 'ch7d'), '%', True)} | {_fmt(_med(g, 'rsi1h'))} | {_fmt(_med(g, 'rsi4h'))} | "
+                         f"{_fmt(_med(g, 'range_pos_7d'), '%')} | {('—' if vr is None else f'{vr:.1f}×')} | "
+                         f"{(f'{sum(prof) / len(prof):.0%}' if prof else '—')} |")
+        L.append("")
+    L += ["## آخر 40 حركة", "",
+          "| الوقت (UTC) | مين | العملة | الحركة | حجم المركز من رأس ماله | السعر | 24س | 7 أيام | RSI 4س | كسبان؟ |",
+          "|---|---|---|---|---|---|---|---|---|---|"]
+    for r in reversed(rows[-40:]):
+        who = "Bobby" if r["leader"].startswith("0x7fda") else "التاني" if r["leader"].startswith("0xaf0f") else r["leader"][:6]
+        ip = r.get("in_profit")
+        L.append(f"| {r['time']} | {who} | {r['coin']} | {ACTION_AR.get(r['action'], r['action'])} {SIDE_AR.get(r['side'], '')} | "
+                 f"{_fmt(r.get('size_before_pct'), '%', True)} ← {_fmt(r.get('size_after_pct'), '%', True)} | {r.get('px', 0):,.4g} | "
+                 f"{_fmt(r.get('ch24h'), '%', True)} | {_fmt(r.get('ch7d'), '%', True)} | {_fmt(r.get('rsi4h'))} | "
+                 f"{'✅' if ip else '❌' if ip is False else '—'} |")
+    L += ["", "_السجل ده للتعلّم بس — مش توصية. قبل ما نعمل منه استراتيجية لازم نختبرها على بيانات سنين._", ""]
+    return "\n".join(L)
+
+
+def write_markdown(path: str = None, md_path: str = None) -> None:
+    path, md_path = path or PATH, md_path or MD_PATH
+    try:
+        rows = [json.loads(x) for x in open(path, encoding="utf-8") if x.strip()]
+    except OSError:
+        rows = []
+    text = markdown(rows)
+    try:
+        if open(md_path, encoding="utf-8").read() == text:
+            return
+    except OSError:
+        pass
+    os.makedirs(os.path.dirname(md_path) or ".", exist_ok=True)
+    with open(md_path, "w", encoding="utf-8") as f:
+        f.write(text)

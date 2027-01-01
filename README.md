@@ -47,7 +47,7 @@
 - `hlbot/exchange.py` — الاتصال بـ Hyperliquid (الـ SDK الرسمي).
 - `hlbot/control.py` — وقف / تشغيل / اقفل الكل من تيليجرام.
 - `hlbot/price_alerts.py` — تنبيهات الأسعار ومراقبة الحركة.
-- `hlbot/journal.py` — سجل حركات القادة + حالة السوق وقتها في `journal/leader_trades.jsonl`. التقرير: `python -m hlbot.journal`.
+- `hlbot/journal.py` — سجل حركات القادة + حالة السوق وقتها في `journal/leader_trades.jsonl`، وملخّص مقروء بيتحدّث لوحده في [`journal/TRADING_LOG.md`](journal/TRADING_LOG.md) (وزرار 📒 سجل التداول في تيليجرام).
 - `hl_bot.py` — دورة نسخ واحدة (المراقب بيشغّله كل دقيقة). `python hl_bot.py --status` للحالة.
 - `telegram_live.py` / `telegram_commands.py` — الرد على تيليجرام.
 

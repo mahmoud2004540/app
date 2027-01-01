@@ -8,8 +8,10 @@ from hlbot import config as C
 
 
 @pytest.fixture(autouse=True)
-def one_leader(monkeypatch):
+def one_leader(monkeypatch, tmp_path):
     monkeypatch.setattr(C, "LEADERS", [("0xlead", 1.0)])
+    from hlbot import journal
+    monkeypatch.setattr(journal, "PATH", str(tmp_path / "leader_trades.jsonl"))   # ما نكتبش في السجل الحقيقي
 
 
 class FakeInfo:
@@ -229,3 +231,28 @@ def test_journal_records_leader_moves_with_market_context(tmp_path):
     assert journal.record(M(), book({"ETH": 1}), uni, st, 1180, p) == 1              # قفل BTC
     assert json.loads(open(p).readlines()[-1])["action"] == "close"
     assert "حركة" in journal.report(p)
+
+
+def test_trading_log_markdown(tmp_path):
+    from hlbot import journal
+    base = {"leader": "0x7fdafde5cfb5465924316eced2d3715494c517d1", "coin": "ZEC", "px": 1000, "ch24h": 5.0, "ch7d": 30.0,
+            "rsi1h": 60, "rsi4h": 75, "range_pos_7d": 90, "vol24h_vs_avg": 2.0, "size_before_pct": -4, "size_after_pct": -5}
+    rows = [dict(base, ts=1.8e9 + i, time="2027-01-01 10:00", action="add", side="short", in_profit=False) for i in range(4)]
+    p, md = tmp_path / "j.jsonl", tmp_path / "log.md"
+    p.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    journal.write_markdown(str(p), str(md))
+    text = md.read_text()
+    assert "BobbyBigSize" in text and "زوّد شورت" in text and "تشبّع شراء" in text and "بيعزّز عكس الحركة" in text
+    assert "آخر 40 حركة" in text
+
+
+def test_telegram_log_button(monkeypatch, tmp_path):
+    import telegram_commands as tc
+    from hlbot import journal
+    assert tc._norm("📒 سجل التداول") == "/log"
+    assert "لسه مفيش" in tc._handle("📒 سجل التداول")
+    row = {"leader": "0x7fdafde5cfb5465924316eced2d3715494c517d1", "coin": "ETH", "action": "reduce", "side": "long",
+           "ts": 1.8e9, "time": "2027-01-01 10:00", "ch24h": 2, "ch7d": 5, "rsi4h": 66, "range_pos_7d": 84, "in_profit": True}
+    open(journal.PATH, "w").write("".join(json.dumps(row) + "\n" for _ in range(6)))
+    out = tc._handle("سجل التداول")
+    assert "قلّل لونج" in out and "TRADING_LOG.md" in out
