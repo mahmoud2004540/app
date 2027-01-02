@@ -60,10 +60,12 @@ def _save_offset(value):
 def _status():
     from hlbot import control, copier
     from hlbot.exchange import Market, make_reader
+    import time
     market = Market()
     st = copier.load_state()
     st.update(control.load())
-    return copier.status_text(market, make_reader(market), st)
+    dex_map = copier.active_dexes(market, st, time.time(), os.environ.get("HL_ACCOUNT_ADDRESS"))
+    return copier.status_text(market, make_reader(market, copier.all_dexes(dex_map)), st)
 
 
 LOG_URL = "https://github.com/mahmoud2004540/app/blob/main/journal/TRADING_LOG.md"
