@@ -255,4 +255,15 @@ def test_telegram_log_button(monkeypatch, tmp_path):
            "ts": 1.8e9, "time": "2027-01-01 10:00", "ch24h": 2, "ch7d": 5, "rsi4h": 66, "range_pos_7d": 84, "in_profit": True}
     open(journal.PATH, "w").write("".join(json.dumps(row) + "\n" for _ in range(6)))
     out = tc._handle("سجل التداول")
-    assert "قلّل لونج" in out and "TRADING_LOG.md" in out
+    assert "قفل / تقليل لونج" in out and "TRADING_LOG.md" in out
+
+
+def test_move_reasons_are_consistent():
+    from hlbot import journal
+    base = {"ch4h": 0.2, "rsi4h": 75, "range_pos_24h": 85}
+    assert "باع بعد طلوع" in journal.reason(dict(base, action="add", side="short", ch1h=1.5, in_profit=False))
+    assert "بيعزّز وهو خسران" in journal.reason(dict(base, action="add", side="short", ch1h=1.5, in_profit=False))
+    r = journal.reason(dict(base, action="reduce", side="long", ch1h=3.0, in_profit=False))
+    assert "قلّل المخاطرة" in r and "خد ربح" not in r
+    assert journal.reason(dict(base, action="reduce", side="short", ch1h=-2.0, in_profit=True)).startswith("خد ربح بعد ما السعر نزل")
+    assert journal.cases_of({"action": "flip", "side": "long"}) == ["open_long", "close_short"]

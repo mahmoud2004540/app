@@ -88,11 +88,10 @@ def _log_summary():
         if not g_all:
             continue
         lines.append(f"\n👤 {name}:")
-        for action in ("open", "add", "reduce", "close"):
-            for side in ("long", "short"):
-                g = [r for r in g_all if r["action"] == action and r["side"] == side]
-                if len(g) >= 5:
-                    lines.append("• " + journal._rule(action, side, g).replace("**", ""))
+        for key, label in journal.CASES:
+            g = [r for r in g_all if key in journal.cases_of(r)]
+            if len(g) >= 5:
+                lines.append(journal._case_rule(key, label, g).replace("**", "").replace("  - ", "   ▫️ "))
     lines.append(f"\nالسجل الكامل (جداول + آخر 40 حركة):\n{LOG_URL}")
     return "\n".join(lines)
 

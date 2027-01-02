@@ -180,6 +180,89 @@ def _rule(action, side, g) -> str:
     return " ".join(parts)
 
 
+# الأربع حالات اللي بتهمّنا: فتح شورت / فتح لونج / قفل شورت / قفل لونج.
+# «قلب» من شورت للونج = قفل شورت + فتح لونج، فبيتحسب في الاتنين.
+CASES = [("open_short", "🔴 فتح / تزويد شورت"), ("open_long", "🟢 فتح / تزويد لونج"),
+         ("close_short", "✅ قفل / تقليل شورت"), ("close_long", "✅ قفل / تقليل لونج")]
+EG_OFFSET_H = 2   # توقيت مصر = UTC+2
+
+
+def cases_of(r: dict) -> List[str]:
+    a, s = r["action"], r["side"]
+    if a in ("open", "add"):
+        return [f"open_{s}"]
+    if a in ("reduce", "close"):
+        return [f"close_{s}"]
+    if a == "flip":   # side = الاتجاه الجديد
+        return [f"open_{s}", f"close_{'short' if s == 'long' else 'long'}"]
+    return []
+
+
+def reason(r: dict) -> str:
+    """سبب محتمل للحركة من حالة السوق وقتها (قراءة، مش يقين)."""
+    bits = []
+    c1, c4, c24 = r.get("ch1h"), r.get("ch4h"), r.get("ch24h")
+    r4, p24, p7, ip = r.get("rsi4h"), r.get("range_pos_24h"), r.get("range_pos_7d"), r.get("in_profit")
+    short_move = c1 if c1 is not None and abs(c1) >= abs(c4 or 0) / 2 else c4
+    when = "في ساعة" if short_move is c1 else "في 4 ساعات"
+    cs = cases_of(r)
+    if any(c.startswith("open_short") for c in cs):
+        if short_move is not None and short_move > 0:
+            bits.append(f"باع بعد طلوع {short_move:.1f}% {when}")
+        if r4 is not None and r4 >= 70:
+            bits.append("تشبّع شراء")
+        if p24 is not None and p24 >= 70:
+            bits.append("قريب من قمة اليوم")
+        elif p7 is not None and p7 >= 80:
+            bits.append("قريب من قمة الأسبوع")
+        if ip is False and r["action"] == "add":
+            bits.append("بيعزّز وهو خسران")
+    elif any(c.startswith("open_long") for c in cs):
+        if short_move is not None and short_move < 0:
+            bits.append(f"اشترى بعد نزول {abs(short_move):.1f}% {when}")
+        if r4 is not None and r4 <= 30:
+            bits.append("تشبّع بيع")
+        if p24 is not None and p24 <= 30:
+            bits.append("قريب من قاع اليوم")
+        if ip is False and r["action"] == "add":
+            bits.append("بيعزّز وهو خسران")
+    if any(c.startswith("close_") for c in cs):
+        was_short = "close_short" in cs
+        moved_his_way = short_move is not None and ((was_short and short_move < 0) or (not was_short and short_move > 0))
+        mv = f"بعد ما السعر {'نزل' if was_short else 'طلع'} {abs(short_move or 0):.1f}% {when}"
+        if ip is False:
+            bits.append(f"قلّل المخاطرة على الارتداد {mv} (الصفقة لسه خسرانة)" if moved_his_way else "قفل على خسارة")
+        elif moved_his_way:
+            bits.append(f"خد ربح {mv}")
+        elif ip is True:
+            bits.append("خد ربح")
+    return "، ".join(bits) or "مفيش سبب واضح من المؤشرات (غالبًا ضبط حجم)"
+
+
+def _hours(g) -> str:
+    c = Counter((int(r["time"][11:13]) + EG_OFFSET_H) % 24 for r in g)
+    top = [h for h, _ in c.most_common(3)]
+    return "، ".join(f"{h % 12 or 12}{'ص' if h < 12 else 'م'}" for h in sorted(top))
+
+
+def _case_rule(key, label, g) -> str:
+    c1, c4, c24, c7 = (_med(g, k) for k in ("ch1h", "ch4h", "ch24h", "ch7d"))
+    r1, r4, p24, p7 = (_med(g, k) for k in ("rsi1h", "rsi4h", "range_pos_24h", "range_pos_7d"))
+    prof = [r["in_profit"] for r in g if r.get("in_profit") is not None]
+
+    def d(x):
+        return "—" if x is None else f"{'+' if x >= 0 else '−'}{abs(x):.1f}%"
+    out = [f"**{label}** — {len(g)} مرة",
+           f"  - السعر قبلها: ساعة {d(c1)}، 4 ساعات {d(c4)}، يوم {d(c24)}، أسبوع {d(c7)}",
+           f"  - RSI: ساعة {_fmt(r1)}، 4 ساعات {_fmt(r4)} | مكان السعر: في اليوم {_fmt(p24, '%')}، في الأسبوع {_fmt(p7, '%')}"
+           " (0% = القاع، 100% = القمة)"]
+    if prof:
+        out.append(f"  - كان كسبان في الصفقة: {sum(prof) / len(prof):.0%} من المرات")
+    out.append(f"  - أكتر ساعات (توقيت مصر): {_hours(g)} | أكتر عملات: "
+               + ", ".join(f"{c} ({n})" for c, n in Counter(r["coin"] for r in g).most_common(3)))
+    return "\n".join(out)
+
+
 def markdown(rows: List[dict]) -> str:
     rows = sorted(rows, key=lambda r: r["ts"])
     if not rows:
@@ -196,7 +279,12 @@ def markdown(rows: List[dict]) -> str:
         g_all = [r for r in rows if r["leader"] == addr]
         top = ", ".join(f"{c} ({n})" for c, n in Counter(r["coin"] for r in g_all).most_common(6))
         L += [f"## {LEADER_NAMES.get(addr, addr[:10] + '…')}", "",
-              f"{len(g_all)} حركة. أكتر عملات بيتداولها: {top}.", "", "### امتى بيعمل إيه", ""]
+              f"{len(g_all)} حركة. أكتر عملات بيتداولها: {top}.", "", "### الأربع حالات", ""]
+        for key, label in CASES:
+            g = [r for r in g_all if key in cases_of(r)]
+            if g:
+                L += [_case_rule(key, label, g), ""]
+        L += ["### ملخّص بالكلام", ""]
         for action in ("open", "add", "reduce", "close", "flip"):
             for side in ("long", "short"):
                 g = [r for r in g_all if r["action"] == action and r["side"] == side]
@@ -217,15 +305,14 @@ def markdown(rows: List[dict]) -> str:
                          f"{(f'{sum(prof) / len(prof):.0%}' if prof else '—')} |")
         L.append("")
     L += ["## آخر 40 حركة", "",
-          "| الوقت (UTC) | مين | العملة | الحركة | حجم المركز من رأس ماله | السعر | 24س | 7 أيام | RSI 4س | كسبان؟ |",
+          "| الوقت (مصر) | مين | العملة | الحركة | حجم المركز من رأس ماله | السعر | ساعة | 24س | RSI 4س | السبب المحتمل |",
           "|---|---|---|---|---|---|---|---|---|---|"]
     for r in reversed(rows[-40:]):
         who = "Bobby" if r["leader"].startswith("0x7fda") else "التاني" if r["leader"].startswith("0xaf0f") else r["leader"][:6]
-        ip = r.get("in_profit")
-        L.append(f"| {r['time']} | {who} | {r['coin']} | {ACTION_AR.get(r['action'], r['action'])} {SIDE_AR.get(r['side'], '')} | "
+        t = time.strftime("%m-%d %H:%M", time.gmtime(r["ts"] + EG_OFFSET_H * 3600))
+        L.append(f"| {t} | {who} | {r['coin']} | {ACTION_AR.get(r['action'], r['action'])} {SIDE_AR.get(r['side'], '')} | "
                  f"{_fmt(r.get('size_before_pct'), '%', True)} ← {_fmt(r.get('size_after_pct'), '%', True)} | {r.get('px', 0):,.4g} | "
-                 f"{_fmt(r.get('ch24h'), '%', True)} | {_fmt(r.get('ch7d'), '%', True)} | {_fmt(r.get('rsi4h'))} | "
-                 f"{'✅' if ip else '❌' if ip is False else '—'} |")
+                 f"{_fmt(r.get('ch1h'), '%', True)} | {_fmt(r.get('ch24h'), '%', True)} | {_fmt(r.get('rsi4h'))} | {reason(r)} |")
     L += ["", "_السجل ده للتعلّم بس — مش توصية. قبل ما نعمل منه استراتيجية لازم نختبرها على بيانات سنين._", ""]
     return "\n".join(L)
 
