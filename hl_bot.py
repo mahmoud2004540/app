@@ -43,7 +43,17 @@ def main(argv=None) -> int:
     if args.status:
         print(copier.status_text(market, trader, st))
         return 0
-    msgs = copier.step(market, trader, st)
+    try:
+        msgs = copier.step(market, trader, st)
+    except Exception as exc:  # noqa: BLE001 - عطل: بلّغ المستخدم (مرة كل ساعة) وبعدين اوقع عادي
+        if time.time() - st.get("crash_ts", 0) >= 3600:
+            st["crash_ts"] = time.time()
+            copier.save_state(st)
+            _send([f"🛑 البوت حصل فيه عطل ومش بينسخ دلوقتي: {type(exc).__name__}: {str(exc)[:300]}\n"
+                   "هيحاول تاني كل دقيقة، ولو فضل كده هيوصلك تذكير كل ساعة."])
+        raise
+    if st.pop("crash_ts", None):
+        msgs.insert(0, "✅ البوت رجع يشتغل طبيعي بعد العطل.")
     copier.save_state(st)
     try:
         import time as _t
@@ -56,11 +66,21 @@ def main(argv=None) -> int:
         print("log", exc)
     for m in msgs:
         print(m)
-    token, chat = os.environ.get("TELEGRAM_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
-    if msgs and token and chat:
-        import telegram_commands as tc
-        tc.send_text(token, chat, "\n\n".join(msgs))
+    _send(msgs)
     return 0
+
+
+def _send(msgs) -> None:
+    token, chat = os.environ.get("TELEGRAM_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
+    if not (msgs and token and chat):
+        return
+    import telegram_commands as tc
+    text = "\n\n".join(msgs)
+    for i in range(0, len(text), 3900):        # رسايل طويلة بتتقسم بدل ما تتقص
+        try:
+            tc.send_text(token, chat, text[i:i + 3900])
+        except Exception as exc:  # noqa: BLE001 - فشل الإرسال ما يوقّفش النسخ
+            print("telegram send failed:", exc)
 
 
 if __name__ == "__main__":

@@ -36,5 +36,6 @@ jobs:
               print('positions:', r.positions())
           print(copier.status_text(m, r, copier.load_state()))
           "
+          python -c "import os,telegram_commands as tc; r=tc.send_text(os.environ['TELEGRAM_TOKEN'],os.environ['TELEGRAM_CHAT_ID'],'🔔 اختبار: رسايل البوت بتوصلك. من دلوقتي هيوصلك أي فتح أو قفل أو تغيير في صفقاتك على طول.'); print('TELEGRAM_OK', r.get('ok'), r.get('description'))" || echo "TELEGRAM_FAIL"
           python hl_bot.py --plan
           timeout 120 python -c "from hlbot import copier; from hlbot.exchange import Market; st = copier.load_state(); print('\n'.join(copier.step(Market(), None, st)))"

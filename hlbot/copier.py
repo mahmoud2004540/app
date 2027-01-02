@@ -167,18 +167,36 @@ def step(market, trader, st: dict, now: Optional[float] = None, dry_capital: flo
         except Exception as exc:  # noqa: BLE001 - عملة واحدة ما توقّفش الباقي
             msgs.append(f"⚠️ {coin}: {exc}")
 
-    # رسالة لما مركز عندك يتغيّر بشكل ملحوظ (فتح / قفل / تغيّر ≥ 20%)
-    now_pos = {c: round(s * mids.get(c, 0), 2) for c, s in mine.items()}
-    for coin in sorted(set(now_pos) | set(st["last_pos"])):
-        a, b = st["last_pos"].get(coin, 0.0), now_pos.get(coin, 0.0)
-        if (a == 0) != (b == 0) or (a and b and (a > 0) != (b > 0)) or (a and abs(b - a) / abs(a) >= 0.2):
-            if b == 0:
-                msgs.append(f"✅ {coin}: اتقفل المركز (ورا القائد)")
-            else:
-                verb = "فتح" if a == 0 else ("زوّد" if abs(b) > abs(a) else "قلّل")
-                msgs.append(f"{'🟢' if b > 0 else '🔴'} {coin}: {verb} — {'لونج' if b > 0 else 'شورت'} {_fmt_usd(abs(b))} "
-                            f"({abs(b) / max(my_eq, 1e-9):.0%} من رصيدك، ورا القادة)")
-    st["last_pos"] = now_pos
+    # رسالة على كل تغيير في أي مركز عندك، مهما كان صغير (بنقارن الكمية مش القيمة، عشان حركة السعر ما تبعتش رسايل)
+    last_sz = st.setdefault("last_sz", {})
+    first_run = not last_sz and not st.get("last_sz_init")
+    st["last_sz_init"] = True
+    changes = []
+    for coin in sorted(set(mine) | set(last_sz)):
+        a, b = last_sz.get(coin, 0.0), mine.get(coin, 0.0)
+        if first_run or abs(b - a) <= 1e-12:
+            continue
+        px = mids.get(coin, 0)
+        if b == 0:
+            changes.append(f"✅ {coin}: اتقفل المركز ({'لونج' if a > 0 else 'شورت'} {_fmt_usd(abs(a) * px)}) بسعر ≈ {px:,.6g}")
+        elif a != 0 and (a > 0) != (b > 0):
+            changes.append(f"🔄 {coin}: اتقلب لـ {'لونج' if b > 0 else 'شورت'} {_fmt_usd(abs(b) * px)} بسعر ≈ {px:,.6g}")
+        else:
+            verb = "فتح" if a == 0 else ("زوّد" if abs(b) > abs(a) else "قلّل")
+            changes.append(f"{'🟢' if b > 0 else '🔴'} {coin}: {verb} {'لونج' if b > 0 else 'شورت'} "
+                           f"{_fmt_usd(abs(b - a) * px)} بسعر ≈ {px:,.6g} ← المركز دلوقتي {_fmt_usd(abs(b) * px)} "
+                           f"({abs(b) * px / max(my_eq, 1e-9):.0%} من رصيدك)")
+    if changes:
+        msgs.append("📣 اتنفّذ على حسابك:\n" + "\n".join(changes) + f"\n💰 رصيدك: {my_eq:,.2f}$")
+    st["last_sz"] = {c: s for c, s in mine.items()}
+    st["last_pos"] = {c: round(s * mids.get(c, 0), 2) for c, s in mine.items()}
+
+    # رصيد اتغيّر فجأة (إيداع / سحب / حركة كبيرة) — أكتر من 10% بين دورتين
+    prev = st.get("last_eq")
+    if prev and abs(my_eq - prev) / prev >= 0.10:
+        msgs.append(f"💰 رصيدك اتغيّر فجأة: {prev:,.2f}$ ← {my_eq:,.2f}$ "
+                    f"({'إيداع؟ البوت هيكبّر الصفقات بنفس النسب' if my_eq > prev else 'سحب أو خسارة — البوت هيصغّر الصفقات بنفس النسب'})")
+    st["last_eq"] = my_eq
     return msgs
 
 
@@ -217,18 +235,25 @@ def _sync_coin(market, trader, st, coin, target, cur, u, resting, now) -> List[s
         if getattr(trader, "last_error", None):
             return _report_error(st, coin, trader.last_error, now)   # ما نفتحش من غير رافعة مضبوطة
         st["lev_set"].append(coin)
-    if now - since > C.TAKER_FALLBACK_MIN * 60:             # متأخرين عن القائد → بسعر السوق
+    notes = []
+    waited = now - since
+    if waited > 5 * 60 and not (o and o.get("noted")):
+        notes.append(f"⏳ {coin}: أمر {'شراء' if is_buy else 'بيع'} {_fmt_usd(sz * mid)} مستني التنفيذ من {waited / 60:.0f} دقيقة "
+                     f"(بيتنفّذ بسعر السوق بعد {C.TAKER_FALLBACK_MIN:.0f} دقايق)")
+    if waited > C.TAKER_FALLBACK_MIN * 60:                  # متأخرين عن القائد → بسعر السوق
         px = round_px(mid * (1.005 if is_buy else 0.995), szd)
         oid = trader.limit(coin, is_buy, sz, px, reduce_only=reduce_only, post_only=False)
+        notes.append(f"⚡ {coin}: اتنفّذ بسعر السوق بعد {waited / 60:.0f} دقيقة من غير ما أمر الـ Limit يتنفّذ")
     else:
         bid, ask = market.best_bid_ask(coin)
         oid = trader.limit(coin, is_buy, sz, round_px(bid if is_buy else ask, szd), reduce_only=reduce_only)
     if oid:
-        st["orders"][coin] = {"oid": oid, "ts": now, "since": since, "is_buy": is_buy, "sz": sz}
+        st["orders"][coin] = {"oid": oid, "ts": now, "since": since, "is_buy": is_buy, "sz": sz,
+                              "noted": bool((o and o.get("noted")) or notes)}
         st.setdefault("errors", {}).pop(coin, None)
-        return []
+        return notes
     st["orders"].pop(coin, None)
-    return _report_error(st, coin, getattr(trader, "last_error", None), now)
+    return notes + _report_error(st, coin, getattr(trader, "last_error", None), now)
 
 
 # رفض عادي ومتوقع (أمر Limit كان هيتنفّذ فورًا، أو IOC ما لقاش سعر) → بنعيد المحاولة الدورة الجاية من غير إزعاج

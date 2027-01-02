@@ -396,3 +396,34 @@ def test_plan_lists_orders_without_trading(tmp_path):
     assert "BTC" in out and "شراء 250.00$" in out and "(قفل بس)" in out    # يقفّل نص الشورت
     assert "xyz:GOLD" in out and "شراء 100.00$" in out
     assert "بعد النسخ 3.50×" in out
+
+
+def test_every_position_change_is_notified(tmp_path):
+    m = FakeMarket(1_000_000, {"BTC": -100}, {"BTC": 50_000})
+    t, st = FakeTrader(100), _st(tmp_path)
+    copier.step(m, t, st, now=1000)                          # أول دورة: بيفتح
+    m.info.leader_pos = {"BTC": -104}                        # القائد زوّد 4% بس
+    msgs = copier.step(m, t, st, now=1060)
+    msgs += copier.step(m, t, st, now=1120)
+    joined = "\n".join(msgs)
+    assert "📣 اتنفّذ على حسابك" in joined and "BTC" in joined
+    m.info.leader_pos = {}
+    joined = "\n".join(copier.step(m, t, st, now=1180) + copier.step(m, t, st, now=1240))
+    assert "✅ BTC: اتقفل المركز" in joined
+
+
+def test_price_moves_alone_send_nothing(tmp_path):
+    m = FakeMarket(1_000_000, {"BTC": -100}, {"BTC": 50_000})
+    t, st = FakeTrader(100), _st(tmp_path)
+    copier.step(m, t, st, now=1000)
+    copier.step(m, t, st, now=1060)
+    m.mids["BTC"] = 51_000                                   # السعر اتحرك، الكمية زي ما هي
+    assert not any("📣" in x for x in copier.step(m, t, st, now=1120))
+
+
+def test_balance_jump_is_notified(tmp_path):
+    m = FakeMarket(1_000_000, {"BTC": -100}, {"BTC": 50_000})
+    t, st = FakeTrader(100), _st(tmp_path)
+    copier.step(m, t, st, now=1000)
+    t.equity = 150
+    assert any("رصيدك اتغيّر فجأة" in x and "إيداع" in x for x in copier.step(m, t, st, now=1060))
