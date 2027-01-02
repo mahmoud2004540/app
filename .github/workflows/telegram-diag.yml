@@ -36,4 +36,5 @@ jobs:
               print('positions:', r.positions())
           print(copier.status_text(m, r, copier.load_state()))
           "
+          python hl_bot.py --plan
           timeout 120 python -c "from hlbot import copier; from hlbot.exchange import Market; st = copier.load_state(); print('\n'.join(copier.step(Market(), None, st)))"

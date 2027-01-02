@@ -11,6 +11,7 @@
 import argparse
 import os
 import sys
+import time
 
 try:
     from dotenv import load_dotenv
@@ -26,11 +27,19 @@ from hlbot.exchange import Market, make_trader
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--status", action="store_true")
+    ap.add_argument("--plan", action="store_true", help="اطبع الأوامر اللي هتتعمل من غير تنفيذ")
     args = ap.parse_args(argv)
     market = Market()
-    trader = make_trader(market)
     st = copier.load_state()
     st.update(control.load())                  # وقف / اقفل الكل من تيليجرام
+    # كل الأسواق اللي القادة أو حسابك شغالين فيها (كريبتو + أسهم وسلع) — بتتعرف كل ساعة
+    dex_map = copier.active_dexes(market, st, time.time(), os.environ.get("HL_ACCOUNT_ADDRESS"))
+    trader = make_trader(market, copier.all_dexes(dex_map))
+    if args.plan:
+        from hlbot.exchange import make_reader
+        reader = make_reader(market, copier.all_dexes(dex_map))
+        print(copier.plan(market, reader, st) if reader else "مفيش HL_ACCOUNT_ADDRESS")
+        return 0
     if args.status:
         print(copier.status_text(market, trader, st))
         return 0

@@ -15,21 +15,34 @@ def one_leader(monkeypatch, tmp_path):
 
 
 class FakeInfo:
-    def __init__(self, leader_eq, leader_pos):
-        self.leader_eq, self.leader_pos = leader_eq, leader_pos
+    """القائد: رصيد ومراكز في السوق الأساسي، واختياري سوق HIP-3 (xyz) بضمانه لوحده (وضع default)."""
 
-    def user_state(self, addr):
-        return {"marginSummary": {"accountValue": str(self.leader_eq)},
-                "assetPositions": [{"position": {"coin": c, "szi": str(s)}} for c, s in self.leader_pos.items()]}
+    def __init__(self, leader_eq, leader_pos, xyz_eq=0.0, xyz_pos=None):
+        self.leader_eq, self.leader_pos = leader_eq, leader_pos
+        self.xyz_eq, self.xyz_pos = xyz_eq, xyz_pos or {}
+
+    def user_state(self, addr, dex=""):
+        eq, pos = (self.xyz_eq, self.xyz_pos) if dex == "xyz" else (self.leader_eq, self.leader_pos) if dex == "" else (0, {})
+        return {"marginSummary": {"accountValue": str(eq)},
+                "assetPositions": [{"position": {"coin": c, "szi": str(s)}} for c, s in pos.items()]}
+
+    def post(self, path, body):
+        if body["type"] == "userAbstraction":
+            return "default"
+        raise AssertionError(body)
 
 
 class FakeMarket:
-    def __init__(self, leader_eq, leader_pos, mids):
-        self.info = FakeInfo(leader_eq, leader_pos)
+    def __init__(self, leader_eq, leader_pos, mids, **xyz):
+        self.info = FakeInfo(leader_eq, leader_pos, **xyz)
         self.mids = mids
 
-    def universe(self):
-        return {c: {"szDecimals": 4, "maxLeverage": 40, "dayNtlVlm": 1e9, "mid": m} for c, m in self.mids.items()}
+    def dex_names(self):
+        return ["", "xyz", "flx"]
+
+    def universe(self, dexes=None):
+        return {c: {"szDecimals": 4, "maxLeverage": 40, "dayNtlVlm": 1e9, "mid": m, "dex": "xyz" if ":" in c else ""}
+                for c, m in self.mids.items()}
 
     def best_bid_ask(self, coin):
         m = self.mids[coin]
@@ -52,7 +65,7 @@ class FakeTrader:
     def open_orders(self):
         return [{"oid": o, "coin": c} for o, c in self.orders.items()]
 
-    def set_leverage(self, coin, lev):
+    def set_leverage(self, coin, lev, only_isolated=False):
         self.lev[coin] = lev
 
     def limit(self, coin, is_buy, sz, px, reduce_only=False, post_only=True):
@@ -182,12 +195,14 @@ def test_account_equity_unified_uses_spot_usdc():
         def spot_user_state(self, a):
             return {"balances": [{"coin": "USDC", "total": "13.5"}, {"coin": "HYPE", "total": "2"}]}
 
-        def user_state(self, a):
-            return {"marginSummary": {"accountValue": "0.0"}}
+        def user_state(self, a, dex=""):
+            return {"marginSummary": {"accountValue": "0.0" if dex == "" else "7.0"}}
 
     assert account_equity(I("unifiedAccount"), "0x") == 13.5
     assert account_equity(I("portfolioMargin"), "0x") == 13.5
     assert account_equity(I("default"), "0x") == 0.0
+    assert account_equity(I("default"), "0x", ["", "xyz"]) == 7.0          # العادي: رصيد كل سوق بيتجمع
+    assert account_equity(I("unifiedAccount"), "0x", ["", "xyz"]) == 13.5  # الموحّد: الـ Spot بس (من غير تكرار)
 
 
 def test_two_leaders_split_capital_and_net():
@@ -327,3 +342,57 @@ def test_candles_archive_appends_only_new_closed_bars(tmp_path):
     lines2 = open(tmp_path / "ZEC.csv").read().splitlines()
     ts = [int(x.split(",")[0]) for x in lines2[1:]]
     assert len(lines2) == len(lines) + 5 and ts == sorted(set(ts))
+
+
+
+def test_copies_stock_markets_with_total_capital(tmp_path):
+    """القائد: 1M$ في الكريبتو + 1M$ في سوق الأسهم (xyz) = رأس مال 2M$. شورت BTC بـ 5M$ = 250% من رأس ماله كله."""
+    m = FakeMarket(1_000_000, {"BTC": -100}, {"BTC": 50_000, "xyz:GOLD": 4_000},
+                   xyz_eq=1_000_000, xyz_pos={"xyz:GOLD": 500})          # لونج ذهب 2M$ = 100%
+    t = FakeTrader(100)
+    st = _st(tmp_path)
+    copier.step(m, t, st, now=1000)
+    assert st["dexes"]["0xlead"] == ["", "xyz"]                           # اكتشف سوق الأسهم (flx فاضي)
+    assert abs(t.pos["BTC"] - (-0.005)) < 1e-9                             # 250$ = 250% من 100$ (مش 500%)
+    assert abs(t.pos["xyz:GOLD"] - 0.025) < 1e-9                           # 100$ ذهب = 100%
+
+
+def test_crypto_only_setting_skips_stock_markets(tmp_path, monkeypatch):
+    monkeypatch.setattr(C, "MARKETS", "crypto")
+    m = FakeMarket(1_000_000, {"BTC": -100}, {"BTC": 50_000, "xyz:GOLD": 4_000}, xyz_eq=1_000_000, xyz_pos={"xyz:GOLD": 500})
+    t = FakeTrader(100)
+    copier.step(m, t, _st(tmp_path), now=1000)
+    assert "xyz:GOLD" not in t.pos and abs(t.pos["BTC"] - (-0.01)) < 1e-9
+
+
+def test_rejected_orders_are_reported_once_per_hour(tmp_path):
+    class Rejecting(FakeTrader):
+        def limit(self, *a, **k):
+            self.last_error = "Insufficient margin to place order."
+            return None
+
+    m = FakeMarket(1_000_000, {"BTC": -100}, {"BTC": 50_000})
+    t, st = Rejecting(100), _st(tmp_path)
+    assert any("رفضت" in x and "Insufficient margin" in x for x in copier.step(m, t, st, now=1000))
+    assert not any("رفضت" in x for x in copier.step(m, t, st, now=1060))      # نفس الساعة: من غير تكرار
+    assert any("رفضت" in x for x in copier.step(m, t, st, now=1000 + 3700))   # بعد ساعة: تذكير
+
+
+def test_post_only_rejection_is_silent(tmp_path):
+    class PostOnly(FakeTrader):
+        def limit(self, *a, **k):
+            self.last_error = "Post only order would have immediately matched, bbo was 50000@50001."
+            return None
+
+    m = FakeMarket(1_000_000, {"BTC": -100}, {"BTC": 50_000})
+    assert not any("رفضت" in x for x in copier.step(m, PostOnly(100), _st(tmp_path), now=1000))
+
+
+def test_plan_lists_orders_without_trading(tmp_path):
+    m = FakeMarket(1_000_000, {"BTC": -100}, {"BTC": 50_000, "xyz:GOLD": 4_000}, xyz_eq=1_000_000, xyz_pos={"xyz:GOLD": 500})
+    t = FakeTrader(100, {"BTC": -0.01})                                     # شورت 500$ (النسبة القديمة الغلط)
+    out = copier.plan(m, t, _st(tmp_path))
+    assert t.log == []                                                      # ولا أمر
+    assert "BTC" in out and "شراء 250.00$" in out and "(قفل بس)" in out    # يقفّل نص الشورت
+    assert "xyz:GOLD" in out and "شراء 100.00$" in out
+    assert "بعد النسخ 3.50×" in out

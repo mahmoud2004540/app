@@ -31,6 +31,9 @@ def _leaders(raw):
 
 LEADERS = _leaders(os.environ.get("HL_LEADERS", "").strip()
                    or f"{LEADER}:0.5,0xaf0fdd39e5d92499b0ed9f68693da99c0ec1e92e:0.5")
+# الأسواق: "all" = كل حاجة (كريبتو + أسهم وسلع HIP-3 زي xyz)، "crypto" = السوق الأساسي بس، أو قايمة "xyz,flx"
+MARKETS = (os.environ.get("HL_MARKETS", "").strip() or "all").lower()
+DEX_SCAN_S = 3600          # كل قد إيه ندوّر على أسواق جديدة القادة شغالين فيها
 # نسبة النسخ: 1.0 = نفس نسبة كل مركز من رأس المال بالظبط (اختيار المستخدم: 100%)
 COPY_SCALE = _f("HL_COPY_SCALE", 1.0)
 # أقل أمر بتقبله المنصة (قيمة الصفقة)
