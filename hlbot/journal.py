@@ -263,12 +263,73 @@ def _case_rule(key, label, g) -> str:
     return "\n".join(out)
 
 
-def markdown(rows: List[dict]) -> str:
+DIR_CASE = {"Open Short": "open_short", "Open Long": "open_long", "Close Short": "close_short",
+            "Close Long": "close_long", "Long > Short": "flip_to_short", "Short > Long": "flip_to_long"}
+DIR_AR = {"open_short": "🔴 فتح / تزويد شورت", "open_long": "🟢 فتح / تزويد لونج", "close_short": "✅ قفل / تقليل شورت",
+          "close_long": "✅ قفل / تقليل لونج", "flip_to_short": "🔄 قلب لشورت", "flip_to_long": "🔄 قلب للونج"}
+
+
+def load_fill_rows(days: int = 7, base: str = None) -> List[dict]:
+    from . import fills_log
+    base = base or fills_log.FILLS_DIR
+    try:
+        files = sorted(f for f in os.listdir(base) if f[:4].isdigit() and f.endswith(".jsonl"))[-days:]
+    except OSError:
+        return []
+    rows = []
+    for f in files:
+        with open(os.path.join(base, f), encoding="utf-8") as fh:
+            rows += [json.loads(x) for x in fh if x.strip()]
+    return rows
+
+
+def fills_markdown(frows: List[dict]) -> List[str]:
+    """قسم «الأرقام الحقيقية»: من عمليات التنفيذ نفسها (مش لقطات)."""
+    if not frows:
+        return []
+    L = ["## 🎯 الأرقام الحقيقية من عمليات التنفيذ (الأدق)", "",
+         f"من **{min(r['minute'] for r in frows)}** لـ **{max(r['minute'] for r in frows)}** UTC — "
+         f"**{sum(r['n'] for r in frows):,} عملية تنفيذ**. كل صف في `journal/fills/` = دقيقة × عملة × نوع حركة، "
+         "بمتوسط السعر الفعلي ووقت أول وآخر تنفيذ بالميلي ثانية. شموع الدقيقة في `journal/candles_1m/`.", ""]
+    for addr in sorted({r["leader"] for r in frows}, key=lambda a: -sum(r["n"] for r in frows if r["leader"] == a)):
+        g = [r for r in frows if r["leader"] == addr]
+        closes = [r for r in g if r["dir"] in ("Close Long", "Close Short", "Long > Short", "Short > Long") and r["pnl"]]
+        wins = [r for r in closes if r["pnl"] > 0]
+        pnl = sum(r["pnl"] for r in g)
+        fee = sum(r["fee"] for r in g)
+        maker = sum(r["maker"] * r["n"] for r in g) / max(1, sum(r["n"] for r in g))
+        L += [f"### {LEADER_NAMES.get(addr, addr[:10] + '…')}", "",
+              f"- الربح المحقق (من القفل بس، من غير المفتوح): **{pnl:,.0f}$** | الرسوم: {fee:,.0f}$ "
+              f"(بالسالب = المنصة بتدفعله عشان أوامره Limit)",
+              f"- نسبة القفل على ربح: **{len(wins) / len(closes):.0%}** من {len(closes):,} دقيقة قفل" if closes else "- لسه مفيش قفل",
+              f"- أوامر Limit (متحطّة مستنية): **{maker:.0%}** — يعني {'مخطط لها مسبقًا عند مستويات معيّنة' if maker > 0.8 else 'كتير منها بسعر السوق (مستعجل)'}",
+              "", "| الحالة | دقايق | عمليات | القيمة | الربح المحقق | قفل على ربح | أكتر عملات |", "|---|---|---|---|---|---|---|"]
+        for d, key in DIR_CASE.items():
+            h = [r for r in g if r["dir"] == d]
+            if not h:
+                continue
+            cl = [r for r in h if r["pnl"]]
+            top = Counter()
+            for r in h:
+                top[r["coin"]] += r["ntl"]
+            win = f"{sum(r['pnl'] > 0 for r in cl) / len(cl):.0%}" if cl else "—"
+            L.append(f"| {DIR_AR[key]} | {len(h):,} | {sum(r['n'] for r in h):,} | {sum(r['ntl'] for r in h) / 1e6:,.2f}M$ | "
+                     f"{sum(r['pnl'] for r in h):,.0f}$ | {win} | " + ", ".join(c for c, _ in top.most_common(3)) + " |")
+        per_coin = Counter()
+        for r in g:
+            per_coin[r["coin"]] += r["pnl"]
+        best = ", ".join(f"{c} {v:+,.0f}$" for c, v in per_coin.most_common(4))
+        worst = ", ".join(f"{c} {v:+,.0f}$" for c, v in sorted(per_coin.items(), key=lambda kv: kv[1])[:3] if v < 0)
+        L += ["", f"- أكتر عملات كسب فيها: {best}" + (f" | خسر في: {worst}" if worst else ""), ""]
+    return L
+
+
+def markdown(rows: List[dict], frows: List[dict] = None) -> str:
     rows = sorted(rows, key=lambda r: r["ts"])
     if not rows:
         return "# 📒 سجل طريقة تداول المحترفين\n\nلسه مفيش حركات متسجّلة.\n"
     L = ["# 📒 سجل طريقة تداول المحترفين",
-         "",
+         ""] + fills_markdown(frows or []) + ["## 📸 من لقطات المراكز (الحركات الكبيرة بس + حالة السوق)", "",
          f"الفترة: **{rows[0]['time']} → {rows[-1]['time']}** (بتوقيت UTC) — **{len(rows)} حركة**. "
          "الملف ده بيتحدّث لوحده كل شوية من البوت.",
          "",
@@ -323,7 +384,7 @@ def write_markdown(path: str = None, md_path: str = None) -> None:
         rows = [json.loads(x) for x in open(path, encoding="utf-8") if x.strip()]
     except OSError:
         rows = []
-    text = markdown(rows)
+    text = markdown(rows, load_fill_rows())
     try:
         if open(md_path, encoding="utf-8").read() == text:
             return

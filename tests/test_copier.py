@@ -267,3 +267,63 @@ def test_move_reasons_are_consistent():
     assert "قلّل المخاطرة" in r and "خد ربح" not in r
     assert journal.reason(dict(base, action="reduce", side="short", ch1h=-2.0, in_profit=True)).startswith("خد ربح بعد ما السعر نزل")
     assert journal.cases_of({"action": "flip", "side": "long"}) == ["open_long", "close_short"]
+
+
+# ───────── السجل الدقيق (fills) ─────────
+
+def _fill(t, tid, coin="ZEC", side="B", sz="1", px="100", start="0", d="Open Long", pnl="0", crossed=False):
+    return {"coin": coin, "px": px, "sz": sz, "side": side, "time": t, "startPosition": start, "dir": d,
+            "closedPnl": pnl, "hash": "h", "oid": tid, "crossed": crossed, "fee": "-0.01", "tid": tid}
+
+
+class FillInfo:
+    def __init__(self, fills, page=3):
+        self.fills, self.page, self.calls = fills, page, 0
+
+    def post(self, path, body):
+        self.calls += 1
+        if body["type"] == "userFillsByTime":
+            got = [f for f in self.fills if body["startTime"] <= f["time"] <= body["endTime"]]
+            return got[: self.page]
+        if body["type"] == "candleSnapshot":
+            r = body["req"]
+            return [{"t": t, "o": "1", "h": "2", "l": "0.5", "c": "1.5", "v": "10"}
+                    for t in range(r["startTime"] // 60000 * 60000, r["endTime"], 60000)]
+
+
+def test_fills_aggregate_per_minute_exact():
+    from hlbot import fills_log
+    rows = fills_log.aggregate("0xl", [_fill(60_000, 1, sz="1", px="100", start="0"),
+                                       _fill(60_500, 2, sz="3", px="104", start="1", crossed=True),
+                                       _fill(125_000, 3, side="A", sz="2", px="110", start="4", d="Close Long", pnl="20")])
+    a, b = rows
+    assert a["n"] == 2 and a["sz"] == 4 and a["vwap"] == 103 and a["px_min"] == 100 and a["px_max"] == 104
+    assert a["t0"] == 60_000 and a["t1"] == 60_500 and a["maker"] == 0.5 and a["pos_start"] == 0 and a["pos_end"] == 4
+    assert b["dir"] == "Close Long" and b["pnl"] == 20 and b["pos_end"] == 2 and b["minute"] == "1970-01-01T00:02"
+
+
+def test_fills_poll_pages_dedupes_and_advances_cursor(tmp_path, monkeypatch):
+    from hlbot import fills_log
+    monkeypatch.setattr(fills_log, "PAGE", 3)                     # صفحات صغيرة عشان نختبر التقليب
+    fills = [_fill(1_000_000 + i * 10_000, i) for i in range(10)] + [_fill(1_000_000 + 9 * 10_000, 99)]  # نفس الملي ثانية
+    info, st = FillInfo(fills, page=3), {"fills_cursor": {"0xl": 1_000_000}}
+    fills_log.poll(info, ["0xl"], st, 1_200_000, base=str(tmp_path))
+    rows = [json.loads(x) for x in open(tmp_path / "1970-01-01.jsonl")]
+    assert sum(r["n"] for r in rows) == 11                        # كل العمليات، من غير تكرار رغم الصفحات
+    assert st["fills_cursor"]["0xl"] == 1_140_000                 # لحد (الدقيقة الحالية − دقيقة)
+    fills_log.poll(info, ["0xl"], st, 1_200_000, base=str(tmp_path))
+    assert sum(json.loads(x)["n"] for x in open(tmp_path / "1970-01-01.jsonl")) == 11   # مفيش تكرار في الدورة الجاية
+
+
+def test_candles_archive_appends_only_new_closed_bars(tmp_path):
+    from hlbot import fills_log
+    info = FillInfo([])
+    now = 10 * 86400_000
+    fills_log.archive_candles(info, ["ZEC", "xyz:GOLD"], now, base=str(tmp_path))
+    lines = open(tmp_path / "ZEC.csv").read().splitlines()
+    assert lines[0] == "t_ms,o,h,l,c,v" and len(lines) == 1 + 3 * 1440   # 3 أيام شموع مقفولة
+    assert (tmp_path / "xyz_GOLD.csv").exists()
+    fills_log.archive_candles(info, ["ZEC"], now + 5 * 60_000, base=str(tmp_path))
+    lines2 = open(tmp_path / "ZEC.csv").read().splitlines()
+    ts = [int(x.split(",")[0]) for x in lines2[1:]]
+    assert len(lines2) == len(lines) + 5 and ts == sorted(set(ts))

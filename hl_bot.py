@@ -37,8 +37,12 @@ def main(argv=None) -> int:
     msgs = copier.step(market, trader, st)
     copier.save_state(st)
     try:
+        import time as _t
         from hlbot import journal
-        journal.write_markdown()              # journal/TRADING_LOG.md — سجل طريقة تداول القادة
+        if _t.time() - st.get("md_ts", 0) >= 600:   # journal/TRADING_LOG.md كل 10 دقايق (البيانات كبيرة)
+            journal.write_markdown()
+            st["md_ts"] = _t.time()
+            copier.save_state(st)
     except Exception as exc:  # noqa: BLE001
         print("log", exc)
     for m in msgs:

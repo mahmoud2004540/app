@@ -48,6 +48,7 @@
 - `hlbot/control.py` — وقف / تشغيل / اقفل الكل من تيليجرام.
 - `hlbot/price_alerts.py` — تنبيهات الأسعار ومراقبة الحركة.
 - `hlbot/journal.py` — سجل حركات القادة + حالة السوق وقتها في `journal/leader_trades.jsonl`، وملخّص مقروء بيتحدّث لوحده في [`journal/TRADING_LOG.md`](journal/TRADING_LOG.md) (وزرار 📒 سجل التداول في تيليجرام).
+- `hlbot/fills_log.py` — السجل الدقيق: كل عمليات التنفيذ الحقيقية للقادة (مجمّعة لكل دقيقة × عملة × نوع حركة، بالسعر الفعلي والربح المحقق) في `journal/fills/`، وشموع الدقيقة للعملات دي في `journal/candles_1m/`.
 - `hl_bot.py` — دورة نسخ واحدة (المراقب بيشغّله كل دقيقة). `python hl_bot.py --status` للحالة.
 - `telegram_live.py` / `telegram_commands.py` — الرد على تيليجرام.
 

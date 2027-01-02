@@ -17,6 +17,7 @@ import time
 from typing import Dict, List, Optional
 
 from . import config as C
+from . import fills_log
 from . import journal as trade_journal
 from .exchange import round_px, round_sz
 
@@ -88,6 +89,10 @@ def step(market, trader, st: dict, now: Optional[float] = None, dry_capital: flo
         trade_journal.record(market, books, uni, st, now)
     except Exception as exc:  # noqa: BLE001 - السجل ما يوقّفش النسخ
         print("journal", exc)
+    try:  # السجل الدقيق: كل عمليات التنفيذ الحقيقية + شموع الدقيقة
+        fills_log.step(market, books, st, now)
+    except Exception as exc:  # noqa: BLE001
+        print("fills", exc)
 
     if trader is None:
         tg = targets(books, dry_capital, mids)
